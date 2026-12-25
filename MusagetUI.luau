@@ -1462,13 +1462,6 @@ function MusagetUI.new(opts)
 			end
 			hitBtn.InputBegan:Connect(startBarDrag)
 			bar.InputBegan:Connect(startBarDrag)
-			local function endBarDrag(inp)
-				if self._activeDrag and self._activeDrag.isModalBar and (inp == self._activeDrag.input or not self._activeDrag.isTouch) then
-					self:_stopDrag(false)
-				end
-			end
-			hitBtn.InputEnded:Connect(endBarDrag)
-			bar.InputEnded:Connect(endBarDrag)
 		end
 		bindBar(hueBar, hueHit, "h")
 		bindBar(satBar, satHit, "s")
