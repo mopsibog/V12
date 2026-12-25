@@ -1172,17 +1172,20 @@ do
 		statsLbl.Parent = statsPill
 
 		table.insert(statsConns, statsPill.InputBegan:Connect(function(inp)
+			if inp.UserInputState ~= Enum.UserInputState.Begin then return end
 			if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
 			local sx, sy = statsPill.Position.X.Offset, statsPill.Position.Y.Offset
 			ui:_beginDrag(inp, {
+				deadzone = 6,
+				immediate = false,
 				onMove = function(pos, startMouse)
 					if not statsPill or not statsPill.Parent then return end
 					local d = pos - startMouse
 					local nx, ny = clampPill(sx + d.X, sy + d.Y)
 					statsPill.Position = UDim2.fromOffset(nx, ny)
 				end,
-				onEnd = function()
-					if statsPill and statsPill.Parent then
+				onEnd = function(_, started)
+					if started and statsPill and statsPill.Parent then
 						Settings.FloatingStatsPos = { X = statsPill.Position.X.Offset, Y = statsPill.Position.Y.Offset }
 						Hub:SaveConfig()
 					end

@@ -259,6 +259,9 @@ local function snapStep(val, minV, maxV, step)
 end
 
 local function isPointerDown(inp)
+	if not inp or inp.UserInputState ~= Enum.UserInputState.Begin then
+		return false
+	end
 	return inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch
 end
 
@@ -393,6 +396,7 @@ function MusagetUI.new(opts)
 		_toasts = {},       -- map [frame] = UIScale (instant cleanup on close)
 		_activeDrag = nil,  -- SINGLE global active pointer drag state
 		_gestureConn = nil, -- SINGLE RenderStepped active ONLY while _activeDrag ~= nil
+		_movedInputs = setmetatable({}, { __mode = "k" }), -- tracks Touch objects already moving before entering a control
 		_lastModalDragEnd = 0,
 		_modal = nil,
 		_window = nil,
@@ -499,6 +503,13 @@ function MusagetUI.new(opts)
 	end
 
 	function lib:_beginDrag(startInp, optsDrag)
+		-- Reject synthetic mid-swipe entries (Change state or already-moving Touch pointer)
+		if not startInp or startInp.UserInputState ~= Enum.UserInputState.Begin then
+			return false
+		end
+		if startInp.UserInputType == Enum.UserInputType.Touch and self._movedInputs[startInp] then
+			return false
+		end
 		if self._activeDrag then self:_stopDrag(true) end
 		local dz = tonumber(optsDrag.deadzone) or 0
 		local drag = {
@@ -576,9 +587,17 @@ function MusagetUI.new(opts)
 				end
 			end)
 		end
+		return true
 	end
 
 	lib:_track(UserInputService.InputChanged:Connect(function(inp)
+		-- Record any Touch that is already sliding across the screen so controls ignore it if entered mid-swipe
+		if inp.UserInputType == Enum.UserInputType.Touch then
+			local d = lib._activeDrag
+			if not d or inp ~= d.input then
+				lib._movedInputs[inp] = true
+			end
+		end
 		local d = lib._activeDrag
 		if not d or not isPointerMove(inp) then return end
 		if d.isTouch and inp ~= d.input then return end
@@ -587,6 +606,9 @@ function MusagetUI.new(opts)
 	end))
 
 	lib:_track(UserInputService.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.Touch then
+			lib._movedInputs[inp] = nil
+		end
 		local d = lib._activeDrag
 		if not d then return end
 		if d.isTouch then
@@ -597,6 +619,7 @@ function MusagetUI.new(opts)
 	end))
 
 	lib:_track(UserInputService.WindowFocusReleased:Connect(function()
+		table.clear(lib._movedInputs)
 		if lib._activeDrag then lib:_stopDrag(true) end
 	end))
 
@@ -4536,6 +4559,7 @@ function MusagetUI.new(opts)
 		table.clear(self.FeatureOrder)
 		table.clear(self._favControls)
 		table.clear(self._floatingCards)
+		table.clear(self._movedInputs)
 		table.clear(self.Favorites)
 		table.clear(self.FavoriteSet)
 		table.clear(self.Hotkeys)
