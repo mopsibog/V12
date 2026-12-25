@@ -624,7 +624,7 @@ local DEFAULT_SETTINGS = {
 	MenuFont = "RobotoMono",
 	Transparency = 0,
 	NotifyScale = 100,
-	HideHotkeys = true,
+	HideHotkeys = false,
 	FloatingStats = false,
 	FloatingStatsPos = nil,
 	MenuKeybind = "RightAlt",
@@ -633,6 +633,7 @@ local DEFAULT_SETTINGS = {
 	Favorites = {},
 	Hotkeys = {},
 	FloatingHotkeys = {},
+	FloatingEnabled = {},
 	WhiteList = {},
 	Waypoints = {},
 	AnimFavorites = { Emotes = {}, AnimPacks = {} },
@@ -910,6 +911,7 @@ local ui = MusagetUI.new({
 	Favorites = Settings.Favorites,
 	Hotkeys = Settings.Hotkeys,
 	FloatingHotkeys = Settings.FloatingHotkeys,
+	FloatingEnabled = Settings.FloatingEnabled,
 	OnFavoriteChange = function(favs)
 		Settings.Favorites = favs
 		Hub:SaveConfig()
@@ -920,6 +922,10 @@ local ui = MusagetUI.new({
 	end,
 	OnFloatingHotkeyChange = function(fhks)
 		Settings.FloatingHotkeys = fhks
+		Hub:SaveConfig()
+	end,
+	OnFloatingEnabledChange = function(fe)
+		Settings.FloatingEnabled = fe
 		Hub:SaveConfig()
 	end,
 })
@@ -1318,8 +1324,8 @@ local FavSec = FavTab:AddSection(L("Избранные функции", "Favorit
 FavSec:AddParagraph({
 	Title = L("Подсказка", "Tip"),
 	Content = L(
-		"Нажмите на звезду у любой функции, чтобы добавить её сюда (и нажмите звезду здесь, чтобы убрать её вместе с хоткеем). Плавающие хоткеи включаются отдельным переключателем ниже.",
-		"Click the star on any feature to pin it here (click the star here to remove it along with its floating hotkey). Floating hotkeys are toggled separately below."
+		"Нажмите на звезду у функции, чтобы добавить её сюда (хоткей на экране НЕ включается сам). Включите хоткей кнопкой HK справа от функции. Нажмите на звезду здесь, чтобы убрать функцию и её хоткей.",
+		"Click the star on a feature to pin it here (no floating hotkey spawns automatically). Toggle its floating hotkey with the HK button. Click the star here to remove both."
 	),
 })
 
