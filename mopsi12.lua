@@ -3621,102 +3621,199 @@ do
 	})
 
 	-- Section 2: Полёт и коллизия
+	do
 	local FlySec = MoveTab:AddSection(L("Полёт и коллизия", "Flight & Collision"))
 	local flyToggle, cfFlyToggle
-	local flyBV, flyBAV, flyDiedConn, flyJob, flyBaseFOV = nil, nil, nil, nil, nil
+	local flyChar, flyHum, flyBV, flyBG, flyDiedConn, flyJob, flyBaseFOV = nil, nil, nil, nil, nil, nil, nil
+	local flyRebindPending = false
 	local flyFeat = nil
+	local startFly
+
+	local function destroyFlyInternals()
+		if flyBV then pcall(function() flyBV:Destroy() end); flyBV = nil end
+		if flyBG then pcall(function() flyBG:Destroy() end); flyBG = nil end
+		if flyJob then flyJob:Disconnect(); flyJob = nil end
+		if flyDiedConn then flyDiedConn:Disconnect(); flyDiedConn = nil end
+	end
 
 	local function stopFly()
 		flyOn = false
 		if flyFeat then flyFeat.active = false end
-		if flyJob then flyJob:Disconnect(); flyJob = nil end
-		if flyDiedConn then flyDiedConn:Disconnect(); flyDiedConn = nil end
-		if flyBV then pcall(function() flyBV:Destroy() end); flyBV = nil end
-		if flyBAV then pcall(function() flyBAV:Destroy() end); flyBAV = nil end
+		if flyHum and flyHum.Parent then flyHum.PlatformStand = false end
+		destroyFlyInternals()
+		local c = Hub.Cache.Camera or workspace.CurrentCamera
+		if c and flyBaseFOV and not (Hub.zoomLevel > 0 and Hub.isFirstPerson and Hub.isFirstPerson()) then
+			c.FieldOfView = Hub.desiredFOV or flyBaseFOV
+		end
+		flyBaseFOV = nil
 		local hum = Hub.getActiveHum()
 		if hum then hum.PlatformStand = false end
-		local c = Hub.Cache.Camera or workspace.CurrentCamera
-		if c and flyBaseFOV then c.FieldOfView = Hub.desiredFOV or flyBaseFOV end
-		flyBaseFOV = nil
+		local realHum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+		if realHum then realHum.PlatformStand = false end
+		flyChar = nil
+		flyHum = nil
 	end
 	flyFeat = Hub.registerFeature("fly", stopFly)
 
-	local function startFly()
+	local function disableHeadChildAdded(char)
+		local head = char and char:FindFirstChild("Head")
+		if head and type(getconnections) == "function" then
+			pcall(function()
+				for _, conn in ipairs(getconnections(head.ChildAdded)) do
+					conn:Disable()
+				end
+			end)
+		end
+	end
+
+	local function refreshFly()
+		if flyOn and not Hub.Unloaded then
+			stopFly()
+			disableHeadChildAdded(Hub.getActiveChar())
+			startFly()
+		end
+	end
+
+	startFly = function()
 		local char = Hub.getActiveChar()
-		local hum = Hub.getActiveHum()
-		local hrp = Hub.getActiveHRP()
-		if not char or not hum or not hrp or hum.Health <= 0 then
+		if not char or flyOn then return end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		if not hum or not hrp or hum.Health <= 0 then
 			notify(L("Ошибка", "Error"), L("Персонаж не найден", "Character not found"), "err")
 			return
 		end
-		stopFly()
-		flyOn = true
-		flyFeat.active = true
-		hum.PlatformStand = true
+		destroyFlyInternals()
+		flyChar = char
+		flyHum = hum
+		flyHum.PlatformStand = true
 		local cam0 = Hub.Cache.Camera or workspace.CurrentCamera
-		flyBaseFOV = (cam0 and cam0.FieldOfView) or Hub.desiredFOV or Hub.Cache.Orig.FOV or 70
+		-- Never compound FOV boost on rapid toggle off/on
+		flyBaseFOV = Hub.desiredFOV or Hub.Cache.Orig.FOV or (cam0 and cam0.FieldOfView) or 70
 		flyBV = Instance.new("BodyVelocity")
+		flyBV.Name = "MOPSI12_FlyBV"
 		flyBV.Velocity = Vector3.zero
 		flyBV.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
 		flyBV.P = 1250
 		flyBV.Parent = hrp
-		flyBAV = Instance.new("BodyAngularVelocity")
-		flyBAV.AngularVelocity = Vector3.zero
-		flyBAV.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-		flyBAV.P = 1250
-		flyBAV.Parent = hrp
-		flyDiedConn = hum.Died:Connect(stopFly)
+		-- BodyGyro is interpolated at 240Hz by the physics solver (no CFrame snapping/jitter)
+		flyBG = Instance.new("BodyGyro")
+		flyBG.Name = "MOPSI12_FlyBG"
+		flyBG.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+		flyBG.P = 12000
+		flyBG.D = 750
+		flyBG.CFrame = hrp.CFrame
+		flyBG.Parent = hrp
+		flyOn = true
+		flyFeat.active = true
 		local smoothVel = Vector3.zero
 		local smoothRot = hrp.CFrame.Rotation
-		local lastCamYaw, smoothTurnRoll, elapsed = nil, 0, 0
-		local curFOV = flyBaseFOV
+		local prevLookX, prevLookZ = nil, nil
+		local smoothTurnRate = 0
+		local smoothTurnRoll = 0
+		local currentFOV = (cam0 and cam0.FieldOfView) or flyBaseFOV
+		local flyElapsed = 0
+		local flyHrp = hrp
+		flyDiedConn = flyHum.Died:Connect(function()
+			stopFly()
+		end)
 		flyJob = Scheduler:bind("Heartbeat", "fly", function(dt)
-			if not flyOn or Hub.Unloaded or not hrp.Parent or not hum.Parent or hum.Health <= 0 or not flyBV or not flyBV.Parent then
-				stopFly(); return
+			local activeChar = Hub.getActiveChar()
+			if activeChar and activeChar ~= flyChar and not flyRebindPending then
+				flyRebindPending = true
+				task.defer(function()
+					if flyOn and not Hub.Unloaded then
+						refreshFly()
+					end
+					flyRebindPending = false
+				end)
+				return
 			end
-			local step = math.clamp(dt or 0.016, 0.001, 0.1)
-			elapsed = elapsed + step
-			local c = Hub.Cache.Camera or workspace.CurrentCamera
-			if not c then return end
-			local cf = c.CFrame
-			local md = hum.MoveDirection
-			local spd = tonumber(Settings.FlySpeed) or 50
-			local targetVel = Vector3.zero
-			if md.Magnitude > 0.01 then
-				local l = cf:VectorToObjectSpace(md)
-				local mv = cf.LookVector * (-l.Z) + cf.RightVector * l.X
-				if mv.Magnitude > 0.001 then targetVel = mv.Unit * (spd * math.min(md.Magnitude, 1)) end
+			if not flyOn or Hub.Unloaded or not flyChar or not flyChar.Parent or not flyHum or flyHum.Health <= 0 or not flyBV or not flyBV.Parent or not flyBG or not flyBG.Parent then
+				if flyOn then stopFly() end
+				return
 			end
-			local rate = targetVel.Magnitude > 1 and 10 or 7
-			smoothVel = smoothVel:Lerp(targetVel, math.clamp(step * rate, 0, 1))
-			local idleF = 1 - math.clamp(smoothVel.Magnitude / math.max(spd * 0.35, 1), 0, 1)
-			flyBV.Velocity = smoothVel + Vector3.new(0, math.sin(elapsed * 2.2) * 1.15 * idleF + 0.08, 0)
-			local _, yaw = cf:ToEulerAnglesYXZ()
-			local dy = lastCamYaw and (((yaw - lastCamYaw + math.pi) % (math.pi * 2)) - math.pi) or 0
-			lastCamYaw = yaw
-			smoothTurnRoll = smoothTurnRoll + (math.clamp((dy / step) * 0.055, -math.rad(16), math.rad(16)) - smoothTurnRoll) * math.clamp(step * 8, 0, 1)
-			local lv = cf:VectorToObjectSpace(smoothVel)
-			local ns = math.max(spd, 1)
-			local bonus = math.clamp(smoothVel.Magnitude / 90, 0, 1)
-			local pitch = -math.clamp(-lv.Z / ns, -1.2, 1.2) * math.rad(18 + 16 * bonus)
-			local roll = -math.clamp(lv.X / ns, -1.2, 1.2) * math.rad(20 + 10 * bonus) + smoothTurnRoll
-			local tRot = cf.Rotation * CFrame.Angles(pitch + math.sin(elapsed * 1.8) * math.rad(2.5) * (0.35 + 0.65 * idleF), math.sin(elapsed * 0.95) * math.rad(1.4) * idleF, roll + math.cos(elapsed * 1.35) * math.rad(3.2) * (0.35 + 0.65 * idleF))
-			smoothRot = smoothRot:Lerp(tRot, math.clamp(step * 10, 0, 1))
-			hrp.CFrame = CFrame.new(hrp.Position) * smoothRot
-			local base = Hub.desiredFOV or flyBaseFOV or 70
-			curFOV = curFOV + (math.clamp(base + math.clamp(smoothVel.Magnitude * 0.13, 0, 18), 1, 120) - curFOV) * math.clamp(step * 6.5, 0, 1)
+			if not flyHrp or flyHrp.Parent ~= flyChar then
+				flyHrp = flyChar:FindFirstChild("HumanoidRootPart")
+				if not flyHrp then return end
+				flyBV.Parent = flyHrp
+				flyBG.Parent = flyHrp
+			end
+			local step = math.clamp(dt or 0.016, 0.001, 0.05)
+			flyElapsed = flyElapsed + step
+			local cam = Hub.Cache.Camera or workspace.CurrentCamera or cam0
+			if not cam then return end
+			local cf = cam.CFrame
+			local moveDir = flyHum.MoveDirection
+			local flySpeed = tonumber(Settings.FlySpeed) or 50
+			local desiredVel = Vector3.zero
+			if moveDir.Magnitude > 0.01 then
+				local localInput = cf:VectorToObjectSpace(moveDir)
+				local moveVec = cf.LookVector * (-localInput.Z) + cf.RightVector * localInput.X
+				if moveVec.Magnitude > 0.001 then
+					desiredVel = moveVec.Unit * (flySpeed * math.min(moveDir.Magnitude, 1))
+				end
+			end
+			-- Frame-rate-independent exponential damping
+			local velAlpha = 1 - math.exp(-(desiredVel.Magnitude > 1 and 10 or 7) * step)
+			smoothVel = smoothVel:Lerp(desiredVel, velAlpha)
+			local idleFactor = 1 - math.clamp(smoothVel.Magnitude / math.max(flySpeed * 0.35, 1), 0, 1)
+			local hoverBob = Vector3.new(0, math.sin(flyElapsed * 2.2) * 1.15 * idleFactor + 0.08, 0)
+			flyBV.Velocity = smoothVel + hoverBob
+			-- Gimbal-lock-free yaw delta using 2D flat look vector (no ToEulerAnglesYXZ flips)
+			local lk = cf.LookVector
+			local flatMag = math.sqrt(lk.X * lk.X + lk.Z * lk.Z)
+			local rawTurnRate = 0
+			if flatMag > 0.15 then
+				local nx, nz = lk.X / flatMag, lk.Z / flatMag
+				if prevLookX then
+					local dot = math.clamp(prevLookX * nx + prevLookZ * nz, -1, 1)
+					local cross = prevLookZ * nx - prevLookX * nz
+					rawTurnRate = math.clamp(math.atan2(cross, dot) / step, -6, 6)
+				end
+				prevLookX, prevLookZ = nx, nz
+			end
+			smoothTurnRate = smoothTurnRate + (rawTurnRate - smoothTurnRate) * (1 - math.exp(-10 * step))
+			local targetTurnRoll = math.clamp(smoothTurnRate * 0.055, -math.rad(16), math.rad(16))
+			smoothTurnRoll = smoothTurnRoll + (targetTurnRoll - smoothTurnRoll) * (1 - math.exp(-8 * step))
+			local localVel = cf:VectorToObjectSpace(smoothVel)
+			local normSpeed = math.max(flySpeed, 1)
+			local fwdFrac = math.clamp(-localVel.Z / normSpeed, -1.2, 1.2)
+			local sideFrac = math.clamp(localVel.X / normSpeed, -1.2, 1.2)
+			local speedBonus = math.clamp(smoothVel.Magnitude / 90, 0, 1)
+			local tiltPitch = -fwdFrac * math.rad(18 + 16 * speedBonus)
+			local tiltRoll = -sideFrac * math.rad(20 + 10 * speedBonus) + smoothTurnRoll
+			local swayPitch = math.sin(flyElapsed * 1.8) * math.rad(2.5) * (0.35 + 0.65 * idleFactor)
+			local swayRoll = math.cos(flyElapsed * 1.35) * math.rad(3.2) * (0.35 + 0.65 * idleFactor)
+			local swayYaw = math.sin(flyElapsed * 0.95) * math.rad(1.4) * idleFactor
+			local targetRot = cf.Rotation * CFrame.Angles(tiltPitch + swayPitch, swayYaw, tiltRoll + swayRoll)
+			smoothRot = smoothRot:Lerp(targetRot, 1 - math.exp(-12 * step))
+			flyBG.CFrame = smoothRot
+			-- Smooth FOV boost (exponential damping, no redundant property writes)
+			local baseFOV = Hub.desiredFOV or flyBaseFOV or 70
+			local fovBoost = math.clamp(smoothVel.Magnitude * 0.13, 0, 18)
+			local targetFOV = math.clamp(baseFOV + fovBoost, 1, 120)
+			currentFOV = currentFOV + (targetFOV - currentFOV) * (1 - math.exp(-6.5 * step))
 			if not (Hub.zoomLevel > 0 and Hub.isFirstPerson and Hub.isFirstPerson()) then
-				c.FieldOfView = curFOV
+				if math.abs(cam.FieldOfView - currentFOV) > 0.05 then
+					cam.FieldOfView = currentFOV
+				end
 			end
 		end)
 	end
 
-	-- CFrame Fly
+	-- CFrame Fly (tracks cfPos + zero-vel BodyVelocity to eliminate gravity drift when idle)
 	local cfFlyJob = nil
+	local cfFlyBV = nil
+	local cfFlyPos = nil
+	local cfFlyChar = nil
 	local cfFlyFeat = nil
 	local function stopCFrameFly()
 		if cfFlyFeat then cfFlyFeat.active = false end
 		if cfFlyJob then cfFlyJob:Disconnect(); cfFlyJob = nil end
+		if cfFlyBV then pcall(function() cfFlyBV:Destroy() end); cfFlyBV = nil end
+		cfFlyPos = nil
+		cfFlyChar = nil
 		local hum = Hub.getActiveHum()
 		if hum then hum.PlatformStand = false end
 		local hrp = Hub.getActiveHRP()
@@ -3726,14 +3823,34 @@ do
 	local function startCFrameFly()
 		stopCFrameFly()
 		cfFlyFeat.active = true
+		local ch0 = Hub.getActiveChar()
+		local hrp0 = Hub.getActiveHRP()
+		if ch0 and hrp0 then
+			cfFlyChar = ch0
+			cfFlyPos = hrp0.Position
+		end
 		cfFlyJob = Scheduler:bind("RenderStepped", "cframe_fly", function(dt)
 			if not Settings.CFrameFly or Hub.Unloaded then stopCFrameFly(); return end
+			local ch = Hub.getActiveChar()
 			local hrp = Hub.getActiveHRP()
 			local hum = Hub.getActiveHum()
 			local c = Hub.Cache.Camera or workspace.CurrentCamera
-			if not hrp or not hum or not c then return end
+			if not ch or not hrp or not hum or not c then return end
 			hum.PlatformStand = true
 			zeroPartVel(hrp)
+			if not cfFlyBV or cfFlyBV.Parent ~= hrp then
+				if cfFlyBV then pcall(function() cfFlyBV:Destroy() end) end
+				cfFlyBV = Instance.new("BodyVelocity")
+				cfFlyBV.Name = "MOPSI12_CFrameFlyBV"
+				cfFlyBV.Velocity = Vector3.zero
+				cfFlyBV.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+				cfFlyBV.P = 1250
+				cfFlyBV.Parent = hrp
+			end
+			if cfFlyChar ~= ch or not cfFlyPos or (hrp.Position - cfFlyPos).Magnitude > 12 then
+				cfFlyChar = ch
+				cfFlyPos = hrp.Position
+			end
 			local mv = Vector3.zero
 			if not UserInputService:GetFocusedTextBox() then
 				local cf = c.CFrame
@@ -3753,13 +3870,15 @@ do
 					mv = hum.MoveDirection
 				end
 			end
-			local pos = hrp.Position
-			if mv.Magnitude > 0.001 then pos = pos + mv.Unit * (tonumber(Settings.CFrameFlySpeed) or 60) * (dt or 0.016) end
+			if mv.Magnitude > 0.001 then
+				local step = math.clamp(dt or 0.016, 0.001, 0.1)
+				cfFlyPos = cfFlyPos + mv.Unit * (tonumber(Settings.CFrameFlySpeed) or 60) * step
+			end
 			local fl = Vector3.new(c.CFrame.LookVector.X, 0, c.CFrame.LookVector.Z)
 			if fl.Magnitude > 0.001 then
-				hrp.CFrame = CFrame.lookAt(pos, pos + fl)
+				hrp.CFrame = CFrame.lookAt(cfFlyPos, cfFlyPos + fl)
 			else
-				hrp.CFrame = CFrame.new(pos) * (hrp.CFrame - hrp.CFrame.Position)
+				hrp.CFrame = CFrame.new(cfFlyPos) * (hrp.CFrame - hrp.CFrame.Position)
 			end
 		end)
 	end
@@ -3774,6 +3893,7 @@ do
 					stopCFrameFly()
 					if cfFlyToggle then cfFlyToggle:SetValue(false, true) end
 				end
+				disableHeadChildAdded(Hub.getActiveChar())
 				startFly()
 			else
 				stopFly()
@@ -3968,6 +4088,8 @@ do
 			end)
 		end,
 	})
+
+	end
 
 	-- Section 3: Прыжки
 	local JumpSec = MoveTab:AddSection(L("Прыжки", "Jumps"))
