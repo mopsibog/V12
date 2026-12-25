@@ -1201,6 +1201,34 @@ do
 
 		fitPillToText(initText)
 
+		-- Click-through drag: only grabs when NOT hitting a real UI button underneath (gp == false)
+		table.insert(statsConns, UserInputService.InputBegan:Connect(function(inp, gp)
+			if gp or Hub.Unloaded or not statsPill or not statsPill.Parent then return end
+			if inp.UserInputState ~= Enum.UserInputState.Begin then return end
+			if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+			local p = inp.Position
+			local ax, ay = statsPill.AbsolutePosition.X, statsPill.AbsolutePosition.Y
+			local aw, ah = statsPill.AbsoluteSize.X, statsPill.AbsoluteSize.Y
+			if p.X < ax - 4 or p.X > ax + aw + 4 or p.Y < ay - 4 or p.Y > ay + ah + 4 then return end
+			local sx, sy = statsPill.Position.X.Offset, statsPill.Position.Y.Offset
+			ui:_beginDrag(inp, {
+				deadzone = 6,
+				immediate = false,
+				onMove = function(pos, startMouse)
+					if not statsPill or not statsPill.Parent then return end
+					local d = pos - startMouse
+					local nx, ny = clampPill(sx + d.X, sy + d.Y, curW, curH)
+					statsPill.Position = UDim2.fromOffset(nx, ny)
+				end,
+				onEnd = function(_, started)
+					if started and statsPill and statsPill.Parent then
+						Settings.FloatingStatsPos = { X = statsPill.Position.X.Offset, Y = statsPill.Position.Y.Offset }
+						Hub:SaveConfig()
+					end
+				end,
+			})
+		end))
+
 		-- Count frames via lightweight counter, update text & tight width at ~3Hz
 		local frames = 0
 		local lastT = os.clock()
