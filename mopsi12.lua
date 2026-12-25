@@ -984,6 +984,7 @@ local initColors = {
 	Primary = rgbArrToColor3(Settings.Colors.Primary, presetFallback.Primary),
 	Secondary = rgbArrToColor3(Settings.Colors.Secondary, presetFallback.Secondary),
 	Accent = rgbArrToColor3(Settings.Colors.Accent, presetFallback.Accent),
+	Text = Settings.Colors.Text and rgbArrToColor3(Settings.Colors.Text, nil) or nil,
 }
 
 local ui = MusagetUI.new({
@@ -9245,16 +9246,18 @@ MenuSec:AddDropdown({
 	end,
 })
 
-local primaryPicker, secondaryPicker, accentPicker
+local primaryPicker, secondaryPicker, accentPicker, textPicker
 local function syncColorPickers()
 	local c = ui:GetColors()
 	Settings.Colors.Primary = color3ToRgbArr(c.Primary)
 	Settings.Colors.Secondary = color3ToRgbArr(c.Secondary)
 	Settings.Colors.Accent = color3ToRgbArr(c.Accent)
+	Settings.Colors.Text = c.HasCustomText and color3ToRgbArr(c.Text) or nil
 	Settings.Theme = ui.ThemeName
 	if primaryPicker then primaryPicker:SetValue(c.Primary, true) end
 	if secondaryPicker then secondaryPicker:SetValue(c.Secondary, true) end
 	if accentPicker then accentPicker:SetValue(c.Accent, true) end
+	if textPicker then textPicker:SetValue(c.Text, true) end
 	themeStatus:SetStatus(ui.ThemeName, "info")
 	Hub:SaveConfig()
 end
@@ -9303,6 +9306,19 @@ accentPicker = MenuSec:AddColorPicker({
 	Callback = function(col)
 		ui:SetColor("Accent", col)
 		Settings.Colors.Accent = color3ToRgbArr(col)
+		Settings.Theme = ui.ThemeName
+		themeStatus:SetStatus(ui.ThemeName, "info")
+		Hub:SaveConfig()
+	end,
+})
+
+textPicker = MenuSec:AddColorPicker({
+	Title = L("Цвет текста (Text)", "Text Color"),
+	Default = ui.Palette.Text,
+	LiveUpdate = true,
+	Callback = function(col)
+		ui:SetColor("Text", col)
+		Settings.Colors.Text = color3ToRgbArr(col)
 		Settings.Theme = ui.ThemeName
 		themeStatus:SetStatus(ui.ThemeName, "info")
 		Hub:SaveConfig()

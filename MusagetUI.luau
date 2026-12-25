@@ -79,13 +79,17 @@ local function hexToColor(str)
 	return Color3.fromRGB(r, g, b)
 end
 
-local function derivePalette(primary, secondary, accent, transparency)
+local function derivePalette(primary, secondary, accent, transparency, customText)
 	local p = typeof(primary) == "Color3" and primary or Color3.fromRGB(16, 16, 18)
 	local s = typeof(secondary) == "Color3" and secondary or Color3.fromRGB(26, 26, 30)
 	local a = typeof(accent) == "Color3" and accent or Color3.fromRGB(96, 205, 255)
 	local tr = clamp(tonumber(transparency) or 0, 0, 0.85)
 	local darkP = luminance(p) <= 0.58
 	local darkS = luminance(s) <= 0.58
+	local hasCT = typeof(customText) == "Color3"
+	local textCol = hasCT and customText or (darkS and Color3.fromRGB(238, 238, 242) or Color3.fromRGB(22, 22, 26))
+	local headerCol = hasCT and customText or (darkP and Color3.fromRGB(242, 242, 246) or Color3.fromRGB(20, 20, 24))
+	local subCol = hasCT and lerpColor(customText, s, 0.35) or (darkS and Color3.fromRGB(162, 166, 176) or Color3.fromRGB(88, 92, 102))
 	return {
 		Primary = p,
 		Secondary = s,
@@ -94,9 +98,9 @@ local function derivePalette(primary, secondary, accent, transparency)
 		Element = darkS and lerpColor(s, Color3.new(1, 1, 1), 0.08) or lerpColor(s, Color3.new(0, 0, 0), 0.08),
 		Input = darkS and lerpColor(s, Color3.new(0, 0, 0), 0.25) or Color3.new(1, 1, 1),
 		Border = darkS and lerpColor(s, Color3.new(1, 1, 1), 0.16) or lerpColor(s, Color3.new(0, 0, 0), 0.18),
-		Text = darkS and Color3.fromRGB(238, 238, 242) or Color3.fromRGB(22, 22, 26),
-		HeaderText = darkP and Color3.fromRGB(242, 242, 246) or Color3.fromRGB(20, 20, 24),
-		SubText = darkS and Color3.fromRGB(162, 166, 176) or Color3.fromRGB(88, 92, 102),
+		Text = textCol,
+		HeaderText = headerCol,
+		SubText = subCol,
 		AccentText = luminance(a) > 0.58 and Color3.fromRGB(16, 18, 22) or Color3.fromRGB(246, 246, 250),
 		Ok = Color3.fromRGB(84, 205, 130),
 		Warn = Color3.fromRGB(240, 190, 75),
@@ -354,11 +358,13 @@ function MusagetUI.new(opts)
 	opts = opts or {}
 	local preset = MusagetUI.Presets[opts.Theme] or MusagetUI.Presets.Darker
 	local initColors = opts.Colors or {}
+	local initText = typeof(initColors.Text) == "Color3" and initColors.Text or nil
 	local palette = derivePalette(
 		initColors.Primary or preset.Primary,
 		initColors.Secondary or preset.Secondary,
 		initColors.Accent or preset.Accent,
-		opts.Transparency or 0
+		opts.Transparency or 0,
+		initText
 	)
 	local initFont = MusagetUI.Fonts[opts.Font] or (typeof(opts.Font) == "EnumItem" and opts.Font) or Enum.Font.RobotoMono
 
@@ -366,6 +372,7 @@ function MusagetUI.new(opts)
 		Version = MusagetUI.Version,
 		ThemeName = opts.Theme or "Darker",
 		Palette = palette,
+		_customText = initText,
 		Font = initFont,
 		FontName = (type(opts.Font) == "string" and MusagetUI.Fonts[opts.Font] and opts.Font) or "RobotoMono",
 		Destroyed = false,
@@ -836,12 +843,19 @@ function MusagetUI.new(opts)
 			Primary = self.Palette.Primary,
 			Secondary = self.Palette.Secondary,
 			Accent = self.Palette.Accent,
+			Text = self.Palette.Text,
+			HasCustomText = self._customText ~= nil,
 			Transparency = self.Palette.Transparency,
 		}
 	end
 
-	function lib:_updatePalette(p, s, a, tr, themeName)
-		self.Palette = derivePalette(p, s, a, tr)
+	function lib:_updatePalette(p, s, a, tr, themeName, customText)
+		if customText == false then
+			self._customText = nil
+		elseif typeof(customText) == "Color3" then
+			self._customText = customText
+		end
+		self.Palette = derivePalette(p, s, a, tr, self._customText)
 		if themeName then self.ThemeName = themeName end
 		self:_flushTheme()
 		if type(self.OnThemeChange) == "function" then
@@ -852,10 +866,10 @@ function MusagetUI.new(opts)
 	function lib:SetTheme(name)
 		local pr = MusagetUI.Presets[name]
 		if not pr then return false end
-		if self.ThemeName == name then
+		if self.ThemeName == name and self._customText == nil then
 			return true
 		end
-		self:_updatePalette(pr.Primary, pr.Secondary, pr.Accent, self.Palette.Transparency, name)
+		self:_updatePalette(pr.Primary, pr.Secondary, pr.Accent, self.Palette.Transparency, name, false)
 		return true
 	end
 
@@ -866,16 +880,24 @@ function MusagetUI.new(opts)
 		local a = tbl.Accent or self.Palette.Accent
 		local tr = tbl.Transparency ~= nil and clamp(tonumber(tbl.Transparency) or 0, 0, 0.85) or self.Palette.Transparency
 		local tn = tbl.ThemeName or self.ThemeName
+		local ct = tbl.Text == false and false or (typeof(tbl.Text) == "Color3" and tbl.Text or nil)
+		local nextCT = ct == false and nil or (ct or self._customText)
 		if p == self.Palette.Primary and s == self.Palette.Secondary and a == self.Palette.Accent
-			and tr == self.Palette.Transparency and tn == self.ThemeName then
+			and tr == self.Palette.Transparency and tn == self.ThemeName and nextCT == self._customText then
 			return
 		end
-		self:_updatePalette(p, s, a, tr, tn)
+		self:_updatePalette(p, s, a, tr, tn, ct)
 	end
 
 	function lib:SetColor(slot, col)
+		if slot == "Text" and col == nil then
+			if self._customText == nil then return end
+			self:_updatePalette(self.Palette.Primary, self.Palette.Secondary, self.Palette.Accent, self.Palette.Transparency, self.ThemeName, false)
+			return
+		end
 		if typeof(col) ~= "Color3" then return end
 		local p, s, a = self.Palette.Primary, self.Palette.Secondary, self.Palette.Accent
+		local ct = nil
 		if slot == "Primary" then
 			if col == p then return end
 			p = col
@@ -885,8 +907,11 @@ function MusagetUI.new(opts)
 		elseif slot == "Accent" then
 			if col == a then return end
 			a = col
+		elseif slot == "Text" then
+			if self._customText == col then return end
+			ct = col
 		else return end
-		self:_updatePalette(p, s, a, self.Palette.Transparency, "Custom")
+		self:_updatePalette(p, s, a, self.Palette.Transparency, "Custom", ct)
 	end
 
 	function lib:SetTransparency(alpha)
