@@ -403,8 +403,13 @@ local Hub = {
 ENV.MOPSI_INSTANCE = Hub
 Hub.zeroPartVel = zeroPartVel
 
+function Hub.getInvisClone()
+	local m = Hub._invisModel
+	return (m and m.Parent) and m or nil
+end
+
 function Hub.getActiveChar()
-	return Hub.Cache.Character or LP.Character
+	return Hub.getInvisClone() or Hub.Cache.Character or LP.Character
 end
 
 function Hub.getActiveHum()
@@ -757,6 +762,19 @@ local DEFAULT_SETTINGS = {
 	MM2_FloatingInfo = false,
 	MM2_FloatingInfoPos = nil,
 	MM2_FloatingInfoSize = nil,
+	-- Misc (Другое)
+	AntiVoid = false,
+	AntiFling = false,
+	AntiFloodVoidV2 = false,
+	AntiKill = false,
+	NoFallDamage = false,
+	Refresh = false,
+	Spin = false,
+	SpinSpeed = 10,
+	InvisShowBody = false,
+	ChatSpam = false,
+	SpamMessage = "MOPSI-Hub",
+	SpamDelay = 1000,
 }
 
 local function deepCopy(v)
@@ -842,6 +860,9 @@ Settings.MM2_AimRange = math.clamp(math.floor((tonumber(Settings.MM2_AimRange) o
 Settings.MM2_FOVRadius = math.clamp(math.floor((tonumber(Settings.MM2_FOVRadius) or 120) + 0.5), 40, 500)
 Settings.MM2_TriggerRange = math.clamp(math.floor((tonumber(Settings.MM2_TriggerRange) or 300) + 0.5), 20, 500)
 Settings.MM2_KnifeRange = math.clamp(math.floor((tonumber(Settings.MM2_KnifeRange) or 12) + 0.5), 5, 30)
+Settings.SpinSpeed = tonumber(Settings.SpinSpeed) or 10
+Settings.SpamDelay = math.max(0, tonumber(Settings.SpamDelay) or 1000)
+if type(Settings.SpamMessage) ~= "string" then Settings.SpamMessage = "MOPSI-Hub" end
 if Settings.MM2_AimBone ~= "Head" and Settings.MM2_AimBone ~= "Torso" then
 	Settings.MM2_AimBone = "Head"
 end
@@ -3799,6 +3820,9 @@ do
 			startFly()
 		end
 	end
+	Hub.refreshFly = refreshFly
+	Hub.stopFly = stopFly
+	Hub.isFlyOn = function() return flyOn end
 
 	startFly = function()
 		local char = Hub.getActiveChar()
@@ -9217,6 +9241,1169 @@ do
 			if Hub.Unloaded then return end
 			mm2.hookRoundAndPlayers()
 		end)
+	end
+end
+
+-- ============================================================================
+-- 15.8. Tab: Другое (Misc — Optimized AntiKill Parts)
+-- ============================================================================
+
+do
+	local MiscTab = win:AddTab({ Title = L("Другое", "Misc"), Icon = "box" })
+
+	-- ==================== Section 1: Защита ====================
+	local ProtSec = MiscTab:AddSection(L("Защита", "Protection"))
+
+	-- 1.1. AntiVoid (Анти-Бездна)
+	do
+		local safeCF = nil
+		local lastSaveBack = 0
+		local avJob = nil
+		local avFeat = nil
+
+		local function stopAntiVoid()
+			if avFeat then avFeat.active = false end
+			if avJob then avJob:Disconnect(); avJob = nil end
+		end
+		avFeat = Hub.registerFeature("anti_void", function()
+			Settings.AntiVoid = false
+			stopAntiVoid()
+		end)
+
+		local function startAntiVoid()
+			stopAntiVoid()
+			local hrp0 = Hub.getActiveHRP()
+			local hum0 = Hub.getActiveHum()
+			if hrp0 and hum0 and hum0.FloorMaterial ~= Enum.Material.Air then
+				safeCF = hrp0.CFrame
+			end
+			avFeat.active = true
+			avJob = Scheduler:bind("Heartbeat", "anti_void", function()
+				if Hub.Unloaded or not Settings.AntiVoid then stopAntiVoid(); return end
+				if Hub.getInvisClone() then return end
+				local hum = Hub.getActiveHum()
+				local hrp = Hub.getActiveHRP()
+				if not hum or not hrp or hum.Health <= 0 then return end
+				local lv = hrp.AssemblyLinearVelocity or hrp.Velocity
+				local av = hrp.AssemblyAngularVelocity or hrp.RotVelocity
+				local lMag = lv and lv.Magnitude or 0
+				local aMag = av and av.Magnitude or 0
+				local fpdh = workspace.FallenPartsDestroyHeight
+				local minY = ((type(fpdh) == "number" and fpdh == fpdh) and fpdh or -500) + 15
+				if hum.FloorMaterial ~= Enum.Material.Air and hrp.Position.Y > minY + 10 and lMag < 90 and aMag < 25 then
+					safeCF = hrp.CFrame
+				end
+				local speedLim = math.max(165, (tonumber(Settings.WalkSpeed) or 16) * 2 + 50)
+				local fell = hrp.Position.Y <= minY
+				local flung = not Settings.AutoFarm and not (Hub.isFlyOn and Hub.isFlyOn())
+					and not Settings.CFrameFly and not ENV.LoopFlingAll
+					and (lMag > speedLim or (not Settings.Spin and aMag > 45))
+				if (fell or flung) and safeCF and (os.clock() - lastSaveBack) > 0.35 then
+					lastSaveBack = os.clock()
+					zeroPartVel(hrp)
+					hrp.CFrame = safeCF + Vector3.new(0, 2, 0)
+				end
+			end)
+		end
+
+		ProtSec:AddToggle({
+			Title = L("Анти-Бездна", "Anti-Void"),
+			Default = Settings.AntiVoid == true,
+			Callback = function(on)
+				Settings.AntiVoid = on == true
+				Hub:SaveConfig()
+				if on then startAntiVoid() else stopAntiVoid() end
+			end,
+		})
+		if Settings.AntiVoid then startAntiVoid() end
+		CoreScope:addFn(stopAntiVoid)
+	end
+
+	-- 1.2. AntiFling (Анти-Флинг) — cached player parts + 20Hz Scheduler
+	do
+		local afJob = nil
+		local afConns = {}
+		local afParts = {} -- [char] = { BasePart... }
+		local afSaved = setmetatable({}, { __mode = "k" })
+		local afSuspended = false
+		local afFeat = nil
+
+		local function restoreAllAf()
+			for part, oldCol in pairs(afSaved) do
+				if part and part.Parent then
+					pcall(function() part.CanCollide = oldCol end)
+				end
+			end
+			table.clear(afSaved)
+		end
+
+		local function restoreCharAf(ch)
+			local list = ch and afParts[ch]
+			if not list then return end
+			for i = 1, #list do
+				local part = list[i]
+				local oldCol = afSaved[part]
+				if oldCol ~= nil then
+					if part and part.Parent then
+						pcall(function() part.CanCollide = oldCol end)
+					end
+					afSaved[part] = nil
+				end
+			end
+		end
+
+		local function getCharParts(ch)
+			if not ch then return nil end
+			local list = afParts[ch]
+			if list then return list end
+			list = {}
+			afParts[ch] = list
+			local desc = ch:GetDescendants()
+			for i = 1, #desc do
+				if desc[i]:IsA("BasePart") then table.insert(list, desc[i]) end
+			end
+			table.insert(afConns, ch.DescendantAdded:Connect(function(d)
+				if d:IsA("BasePart") and afParts[ch] == list then
+					table.insert(list, d)
+				end
+			end))
+			table.insert(afConns, ch.DescendantRemoving:Connect(function(d)
+				if afParts[ch] == list then
+					for i = #list, 1, -1 do
+						if list[i] == d then table.remove(list, i); break end
+					end
+				end
+				afSaved[d] = nil
+			end))
+			return list
+		end
+
+		local function clearAfConns()
+			for i = 1, #afConns do pcall(function() afConns[i]:Disconnect() end) end
+			table.clear(afConns)
+			table.clear(afParts)
+		end
+
+		local function stopAntiFling()
+			if afFeat then afFeat.active = false end
+			if afJob then afJob:Disconnect(); afJob = nil end
+			afSuspended = false
+			clearAfConns()
+			restoreAllAf()
+		end
+		afFeat = Hub.registerFeature("anti_fling", function()
+			Settings.AntiFling = false
+			stopAntiFling()
+		end)
+
+		local function startAntiFling()
+			stopAntiFling()
+			afFeat.active = true
+			local lastSafeCF, trackedRoot = nil, nil
+			table.insert(afConns, Players.PlayerRemoving:Connect(function(p)
+				if p.Character then
+					restoreCharAf(p.Character)
+					afParts[p.Character] = nil
+				end
+			end))
+			afJob = Scheduler:bind("Stepped", "anti_fling", function()
+				if Hub.Unloaded or not Settings.AntiFling then stopAntiFling(); return end
+				if ENV.LoopFlingAll then
+					if not afSuspended then
+						afSuspended = true
+						restoreAllAf()
+					end
+					return
+				end
+				afSuspended = false
+				local plrs = Players:GetPlayers()
+				for i = 1, #plrs do
+					local p = plrs[i]
+					if p ~= LP and p.Character then
+						if Hub.activeFlingTarget == p then
+							restoreCharAf(p.Character)
+						else
+							local list = getCharParts(p.Character)
+							if list then
+								for j = #list, 1, -1 do
+									local part = list[j]
+									if not part or not part.Parent then
+										afSaved[part] = nil
+										table.remove(list, j)
+									else
+										if afSaved[part] == nil then
+											afSaved[part] = part.CanCollide
+										end
+										if part.CanCollide then
+											part.CanCollide = false
+										end
+									end
+								end
+							end
+						end
+					end
+				end
+				local localRoot = Hub.getActiveHRP()
+				if localRoot ~= trackedRoot then
+					trackedRoot = localRoot
+					lastSafeCF = nil
+				end
+				if localRoot and not Settings.AutoFarm and not (Hub.isFlyOn and Hub.isFlyOn()) and not Settings.CFrameFly then
+					local lv = localRoot.AssemblyLinearVelocity or localRoot.Velocity
+					local av = localRoot.AssemblyAngularVelocity or localRoot.RotVelocity
+					if lv and av then
+						local horiz = math.sqrt(lv.X * lv.X + lv.Z * lv.Z)
+						local spdLim = math.max(100, (tonumber(Settings.WalkSpeed) or 16) * 1.5)
+						local upLim = math.max(120, (tonumber(Settings.JumpPower) or 50) * 1.5 + 50)
+						local angMag = Settings.Spin and 0 or av.Magnitude
+						if horiz > spdLim or lv.Y > upLim or angMag > 60 then
+							zeroPartVel(localRoot)
+							if lastSafeCF then localRoot.CFrame = lastSafeCF end
+						else
+							lastSafeCF = localRoot.CFrame
+						end
+					end
+				end
+			end, 20)
+		end
+
+		ProtSec:AddToggle({
+			Title = L("Анти-Флинг", "Anti-Fling"),
+			Default = Settings.AntiFling == true,
+			Callback = function(on)
+				Settings.AntiFling = on == true
+				Hub:SaveConfig()
+				if on then startAntiFling() else stopAntiFling() end
+			end,
+		})
+		if Settings.AntiFling then startAntiFling() end
+		CoreScope:addFn(stopAntiFling)
+	end
+
+	-- 1.3. AntiFloodVoidV2 (Анти-Потоп и Бездна v2)
+	do
+		local fvJob, fvPlatform = nil, nil
+		local fvFeat = nil
+
+		local function stopFloodVoidV2()
+			if fvFeat then fvFeat.active = false end
+			if fvJob then fvJob:Disconnect(); fvJob = nil end
+			if fvPlatform then
+				pcall(function() fvPlatform:Destroy() end)
+				fvPlatform = nil
+			end
+		end
+		fvFeat = Hub.registerFeature("anti_flood_void_v2", function()
+			Settings.AntiFloodVoidV2 = false
+			stopFloodVoidV2()
+		end)
+
+		local function startFloodVoidV2()
+			stopFloodVoidV2()
+			local plat = Instance.new("Part")
+			plat.Name = "MOPSI12_AntiFloodVoidV2"
+			plat.Size = Vector3.new(2048, 4, 2048)
+			plat.Transparency = 1
+			plat.Anchored = true
+			plat.CanCollide = true
+			plat.CanTouch = false
+			plat.CanQuery = false
+			plat.Parent = workspace
+			fvPlatform = plat
+			fvFeat.active = true
+			fvJob = Scheduler:bind("RenderStepped", "anti_flood_void_v2", function()
+				if Hub.Unloaded or not Settings.AntiFloodVoidV2 or not plat.Parent then
+					stopFloodVoidV2()
+					return
+				end
+				local root = Hub.getActiveHRP()
+				if not root then return end
+				local structure = workspace:FindFirstChild("Structure")
+				local flood = structure and structure:FindFirstChild("FloodLevel")
+				local water = workspace:FindFirstChild("WaterLevel")
+				local surfaceY = (water and water:IsA("BasePart")) and (water.Position.Y - 2.5) or 0
+				if flood and flood:IsA("BasePart") then
+					surfaceY = math.max(surfaceY, flood.Position.Y - 2.5)
+				end
+				plat.Position = Vector3.new(root.Position.X, surfaceY, root.Position.Z)
+			end)
+		end
+
+		ProtSec:AddToggle({
+			Title = L("Анти-Потоп и Бездна v2", "Anti-Flood & Void v2"),
+			Default = Settings.AntiFloodVoidV2 == true,
+			Callback = function(on)
+				Settings.AntiFloodVoidV2 = on == true
+				Hub:SaveConfig()
+				if on then startFloodVoidV2() else stopFloodVoidV2() end
+			end,
+		})
+		if Settings.AntiFloodVoidV2 then startFloodVoidV2() end
+		CoreScope:addFn(stopFloodVoidV2)
+	end
+
+	-- 1.4. AntiKill Parts — ULTRA-OPTIMIZED (O(15) local character parts, 0 Workspace scan!)
+	-- In Roblox physics, a TouchTransmitter fires only when BOTH parts have CanTouch = true.
+	-- Disabling CanTouch on the ~15 parts of the local character (and invis clone) blocks 100%
+	-- of client-side kill-part touch events instantaneously with zero lag, zero Workspace:GetDescendants(),
+	-- zero DescendantAdded on Workspace, and zero Stepped loops.
+	do
+		local akSaved = setmetatable({}, { __mode = "k" })
+		local akGuarded = setmetatable({}, { __mode = "k" })
+		local akConns = {}
+		local akFeat = nil
+
+		local function disablePartTouch(part)
+			if not part or not part:IsA("BasePart") then return end
+			if akSaved[part] == nil then
+				akSaved[part] = part.CanTouch
+			end
+			if part.CanTouch then
+				pcall(function() part.CanTouch = false end)
+			end
+			if not akGuarded[part] then
+				akGuarded[part] = true
+				table.insert(akConns, part:GetPropertyChangedSignal("CanTouch"):Connect(function()
+					if Settings.AntiKill and not Hub.Unloaded and part.Parent and part.CanTouch then
+						pcall(function() part.CanTouch = false end)
+					end
+				end))
+			end
+		end
+
+		local function applyToChar(char)
+			if not char or not Settings.AntiKill or Hub.Unloaded then return end
+			local desc = char:GetDescendants()
+			for i = 1, #desc do
+				if desc[i]:IsA("BasePart") then
+					disablePartTouch(desc[i])
+				end
+			end
+			table.insert(akConns, char.DescendantAdded:Connect(function(d)
+				if Settings.AntiKill and not Hub.Unloaded and d:IsA("BasePart") then
+					disablePartTouch(d)
+				end
+			end))
+		end
+
+		local function clearAkConns()
+			for i = 1, #akConns do pcall(function() akConns[i]:Disconnect() end) end
+			table.clear(akConns)
+			table.clear(akGuarded)
+		end
+
+		local function restoreAllAk()
+			for part, oldTouch in pairs(akSaved) do
+				if part and part.Parent then
+					pcall(function() part.CanTouch = oldTouch end)
+				end
+			end
+			table.clear(akSaved)
+		end
+
+		local function stopAntiKill()
+			if akFeat then akFeat.active = false end
+			clearAkConns()
+			restoreAllAk()
+		end
+		akFeat = Hub.registerFeature("anti_kill", function()
+			Settings.AntiKill = false
+			stopAntiKill()
+		end)
+
+		local function startAntiKill()
+			stopAntiKill()
+			akFeat.active = true
+			if LP.Character then applyToChar(LP.Character) end
+			local ghost = Hub.getInvisClone()
+			if ghost then applyToChar(ghost) end
+			table.insert(akConns, LP.CharacterAdded:Connect(function(newChar)
+				if Settings.AntiKill and not Hub.Unloaded then
+					applyToChar(newChar)
+				end
+			end))
+		end
+		Hub.applyAntiKillToChar = applyToChar
+
+		ProtSec:AddToggle({
+			Title = "AntiKill Parts",
+			Default = Settings.AntiKill == true,
+			Callback = function(on)
+				Settings.AntiKill = on == true
+				Hub:SaveConfig()
+				if on then startAntiKill() else stopAntiKill() end
+			end,
+		})
+		if Settings.AntiKill then startAntiKill() end
+		CoreScope:addFn(stopAntiKill)
+	end
+
+	-- 1.5. No Fall Damage (Scheduler Heartbeat + RenderStepped pair, 0 hanging tasks)
+	do
+		local nfHB, nfRS = nil, nil
+		local nfSavedVel = nil
+		local nfRoot = nil
+		local nfFeat = nil
+
+		local function stopNoFall()
+			if nfFeat then nfFeat.active = false end
+			if nfHB then nfHB:Disconnect(); nfHB = nil end
+			if nfRS then nfRS:Disconnect(); nfRS = nil end
+			if nfSavedVel and nfRoot and nfRoot.Parent then
+				pcall(function() nfRoot.AssemblyLinearVelocity = nfSavedVel end)
+			end
+			nfSavedVel = nil
+			nfRoot = nil
+		end
+		nfFeat = Hub.registerFeature("no_fall_damage", function()
+			Settings.NoFallDamage = false
+			stopNoFall()
+		end)
+
+		local function startNoFall()
+			stopNoFall()
+			nfFeat.active = true
+			nfHB = Scheduler:bind("Heartbeat", "no_fall_hb", function()
+				if Hub.Unloaded or not Settings.NoFallDamage then stopNoFall(); return end
+				local root = Hub.getActiveHRP()
+				if not root then return end
+				nfRoot = root
+				nfSavedVel = root.AssemblyLinearVelocity or root.Velocity
+				pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
+			end)
+			nfRS = Scheduler:bind("RenderStepped", "no_fall_rs", function()
+				if Hub.Unloaded or not Settings.NoFallDamage then stopNoFall(); return end
+				if nfSavedVel and nfRoot and nfRoot.Parent then
+					pcall(function() nfRoot.AssemblyLinearVelocity = nfSavedVel end)
+				end
+				nfSavedVel = nil
+			end)
+		end
+
+		ProtSec:AddToggle({
+			Title = "No Fall Damage",
+			Default = Settings.NoFallDamage == true,
+			Callback = function(on)
+				Settings.NoFallDamage = on == true
+				Hub:SaveConfig()
+				if on then startNoFall() else stopNoFall() end
+			end,
+		})
+		if Settings.NoFallDamage then startNoFall() end
+		CoreScope:addFn(stopNoFall)
+	end
+
+	-- ==================== Section 2: Персонаж ====================
+	local CharSec = MiscTab:AddSection(L("Персонаж", "Character"))
+
+	CharSec:AddButton({
+		Title = "Reset",
+		Callback = function()
+			local char = LP.Character
+			if not char then return end
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local head = char:FindFirstChild("Head")
+			if hum then
+				hum.Health = 0
+			elseif head then
+				head.Parent = nil
+			end
+		end,
+	})
+
+	-- Refresh (respawn at death position)
+	do
+		local deathPos = nil
+		local diedConn = nil
+		local function bindDeath(char)
+			if diedConn then diedConn:Disconnect(); diedConn = nil end
+			if not char then return end
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if hum then
+				diedConn = hum.Died:Connect(function()
+					local hrp = char:FindFirstChild("HumanoidRootPart")
+					if hrp then deathPos = hrp.CFrame end
+				end)
+			end
+		end
+		if LP.Character then bindDeath(LP.Character) end
+		table.insert(Hub._charListeners, function(char, _, hrp)
+			if Hub.Unloaded then return end
+			bindDeath(char)
+			if Settings.Refresh and deathPos and hrp then
+				task.defer(function()
+					if not Hub.Unloaded and hrp and hrp.Parent and Settings.Refresh and deathPos then
+						hrp.CFrame = deathPos
+					end
+				end)
+			end
+		end)
+		CoreScope:addFn(function()
+			if diedConn then diedConn:Disconnect(); diedConn = nil end
+		end)
+
+		CharSec:AddToggle({
+			Title = "Refresh",
+			Default = Settings.Refresh == true,
+			Callback = function(on)
+				Settings.Refresh = on == true
+				if on then
+					local hrp = Hub.getActiveHRP()
+					if hrp then deathPos = hrp.CFrame end
+					notify("Refresh", L("После смерти вы возродитесь на месте гибели.", "After resetting you will respawn where you died."), "ok")
+				end
+				Hub:SaveConfig()
+			end,
+		})
+	end
+
+	-- Spin (Вращение)
+	do
+		local spinJob = nil
+		local spinFeat = nil
+		local function stopSpin()
+			if spinFeat then spinFeat.active = false end
+			if spinJob then spinJob:Disconnect(); spinJob = nil end
+		end
+		spinFeat = Hub.registerFeature("spin", function()
+			Settings.Spin = false
+			stopSpin()
+		end)
+
+		local function startSpin()
+			stopSpin()
+			spinFeat.active = true
+			spinJob = Scheduler:bind("Heartbeat", "spin", function()
+				if Hub.Unloaded or not Settings.Spin then stopSpin(); return end
+				local hrp = Hub.getActiveHRP()
+				if hrp then
+					hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(tonumber(Settings.SpinSpeed) or 10), 0)
+				end
+			end)
+		end
+
+		CharSec:AddToggle({
+			Title = L("Вращение", "Spin"),
+			Default = Settings.Spin == true,
+			Callback = function(on)
+				Settings.Spin = on == true
+				Hub:SaveConfig()
+				if on then startSpin() else stopSpin() end
+			end,
+		})
+		if Settings.Spin then startSpin() end
+		CoreScope:addFn(stopSpin)
+
+		local spinSlider = CharSec:AddSlider({
+			Title = L("Скорость вращения", "Spin Speed"),
+			Min = 0, Max = 100, Step = 1,
+			Default = math.clamp(tonumber(Settings.SpinSpeed) or 10, 0, 100),
+			Callback = function(v)
+				Settings.SpinSpeed = v
+				Hub:SaveConfig()
+			end,
+		})
+		CharSec:AddInput({
+			Title = L("Ввести скорость вращения", "Enter Spin Speed"),
+			Placeholder = L("Число", "Number"),
+			Numeric = true, ClearOnSubmit = true,
+			Callback = function(raw)
+				local n = tonumber(raw)
+				if n then
+					Settings.SpinSpeed = n
+					spinSlider:SetValue(math.clamp(n, 0, 100), true)
+					Hub:SaveConfig()
+				end
+			end,
+		})
+	end
+
+	-- Invisible (Невидимка)
+	do
+		local invisOn = false
+		local invisGen = 0
+		local invisModel = nil
+		local invisConns = {}
+		local invisRenderJob, invisHbJob = nil, nil
+		local invisSavedCF, invisHighCF, invisSavedAnchored = nil, nil, false
+		local bodyHl, bodyBb, bodyLbl = nil, nil, nil
+		local invisFeat = nil
+
+		local function clearBodyVisual()
+			if bodyHl then pcall(function() bodyHl:Destroy() end); bodyHl = nil end
+			if bodyBb then pcall(function() bodyBb:Destroy() end); bodyBb = nil end
+			bodyLbl = nil
+		end
+
+		local function syncBodyVisual(realChar, ghostChar)
+			if not invisOn or not Settings.InvisShowBody or not realChar or not realChar.Parent then
+				clearBodyVisual()
+				return
+			end
+			local realHrp = realChar:FindFirstChild("HumanoidRootPart")
+			local realHead = realChar:FindFirstChild("Head") or realHrp
+			if not realHrp or not realHead then clearBodyVisual(); return end
+			if not bodyHl or bodyHl.Parent ~= realChar then
+				clearBodyVisual()
+				bodyHl = Instance.new("Highlight")
+				bodyHl.Name = "MOPSI12_InvisBodyHL"
+				bodyHl.Adornee = realChar
+				bodyHl.FillColor = Color3.fromRGB(0, 220, 255)
+				bodyHl.OutlineColor = Color3.fromRGB(255, 255, 255)
+				bodyHl.FillTransparency = 0.35
+				bodyHl.OutlineTransparency = 0
+				bodyHl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				bodyHl.Parent = realChar
+
+				bodyBb = Instance.new("BillboardGui")
+				bodyBb.Name = "MOPSI12_InvisBodyBB"
+				bodyBb.AlwaysOnTop = true
+				bodyBb.Size = UDim2.fromOffset(170, 26)
+				bodyBb.StudsOffsetWorldSpace = Vector3.new(0, 3, 0)
+				bodyBb.Adornee = realHead
+				bodyBb.Parent = realHead
+
+				bodyLbl = Instance.new("TextLabel")
+				bodyLbl.Size = UDim2.fromScale(1, 1)
+				bodyLbl.BackgroundTransparency = 1
+				bodyLbl.Font = ui.Font
+				bodyLbl.TextSize = 12
+				bodyLbl.TextColor3 = Color3.fromRGB(115, 240, 255)
+				bodyLbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+				bodyLbl.TextStrokeTransparency = 0.15
+				bodyLbl.Parent = bodyBb
+			end
+			if bodyLbl and bodyLbl.Parent then
+				local ghostHrp = ghostChar and ghostChar:FindFirstChild("HumanoidRootPart")
+				local dist = ghostHrp and math.floor((ghostHrp.Position - realHrp.Position).Magnitude + 0.5) or 0
+				bodyLbl.Text = string.format("%s • %d%s", L("Физ. тело", "Real Body"), dist, L(" м", " m"))
+			end
+		end
+
+		local function unbindInvisCam()
+			pcall(function() RunService:UnbindFromRenderStep("MOPSI12_InvisCam") end)
+		end
+
+		local function freezeCam()
+			local cam = workspace.CurrentCamera
+			if not cam then return nil, nil end
+			local cf = cam.CFrame
+			local ct = cam.CameraType
+			cam.CameraType = Enum.CameraType.Scriptable
+			cam.CFrame = cf
+			unbindInvisCam()
+			RunService:BindToRenderStep("MOPSI12_InvisCam", Enum.RenderPriority.Camera.Value + 5, function()
+				local c = workspace.CurrentCamera
+				if c then
+					c.CameraType = Enum.CameraType.Scriptable
+					c.CFrame = cf
+				end
+			end)
+			return cf, ct
+		end
+
+		local function bindGhostAnims(origChar, ghostHum)
+			local animate = origChar and origChar:FindFirstChild("Animate")
+			local animator = ghostHum:FindFirstChildOfClass("Animator") or Instance.new("Animator", ghostHum)
+			local function loadTrack(folderName, looped)
+				local folder = animate and animate:FindFirstChild(folderName)
+				local animObj = folder and folder:FindFirstChildOfClass("Animation")
+				if not animObj then return nil end
+				local ok, tr = pcall(function()
+					local a = Instance.new("Animation")
+					a.AnimationId = animObj.AnimationId
+					local t = animator:LoadAnimation(a)
+					a:Destroy()
+					t.Looped = looped
+					return t
+				end)
+				return ok and tr or nil
+			end
+			local idleT = loadTrack("idle", true)
+			local runT = loadTrack("run", true) or loadTrack("walk", true)
+			local jumpT = loadTrack("jump", false)
+			local fallT = loadTrack("fall", true)
+			if idleT then pcall(function() idleT:Play(0.1) end) end
+			table.insert(invisConns, ghostHum.Running:Connect(function(spd)
+				if spd > 0.5 then
+					if idleT and idleT.IsPlaying then pcall(function() idleT:Stop(0.1) end) end
+					if runT then
+						if not runT.IsPlaying then pcall(function() runT:Play(0.1) end) end
+						pcall(function() runT:AdjustSpeed(math.clamp(spd / 16, 0.4, 3)) end)
+					end
+				else
+					if runT and runT.IsPlaying then pcall(function() runT:Stop(0.1) end) end
+					if idleT and not idleT.IsPlaying then pcall(function() idleT:Play(0.1) end) end
+				end
+			end))
+			table.insert(invisConns, ghostHum.StateChanged:Connect(function(_, newState)
+				if newState == Enum.HumanoidStateType.Jumping then
+					if jumpT then pcall(function() jumpT:Play(0.05) end) end
+				elseif newState == Enum.HumanoidStateType.Freefall then
+					if fallT and not fallT.IsPlaying then pcall(function() fallT:Play(0.1) end) end
+				elseif fallT and fallT.IsPlaying then
+					pcall(function() fallT:Stop(0.1) end)
+				end
+			end))
+		end
+
+		local function stopInvis(keepState)
+			local wasOn = invisOn
+			invisOn = false
+			if invisFeat then invisFeat.active = false end
+			clearBodyVisual()
+			Hub._invisModel = nil
+			invisGen = invisGen + 1
+			unbindInvisCam()
+			if invisRenderJob then invisRenderJob:Disconnect(); invisRenderJob = nil end
+			if invisHbJob then invisHbJob:Disconnect(); invisHbJob = nil end
+			for i = 1, #invisConns do pcall(function() invisConns[i]:Disconnect() end) end
+			table.clear(invisConns)
+
+			local retCF = invisSavedCF
+			local gHrp = invisModel and invisModel:FindFirstChild("HumanoidRootPart")
+			if gHrp and gHrp.Parent then retCF = gHrp.CFrame end
+			local cam = workspace.CurrentCamera
+			local camCF = cam and cam.CFrame
+			if invisModel then pcall(function() invisModel:Destroy() end); invisModel = nil end
+			local stray = workspace:FindFirstChild("MOPSI12_InvisGhost")
+			if stray then pcall(function() stray:Destroy() end) end
+
+			local char = LP.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hrp and hrp.Parent then
+				hrp.Anchored = invisSavedAnchored
+				zeroPartVel(hrp)
+				if wasOn and retCF then hrp.CFrame = retCF end
+			end
+			if cam then
+				cam.CameraType = Enum.CameraType.Custom
+				if hum and hum.Parent then cam.CameraSubject = hum end
+				if camCF then cam.CFrame = camCF end
+			end
+			invisSavedCF, invisHighCF, invisSavedAnchored = nil, nil, false
+			if wasOn and not keepState and not Hub.Unloaded and Hub.isFlyOn and Hub.isFlyOn() and Hub.refreshFly then
+				Hub.refreshFly()
+			end
+		end
+		invisFeat = Hub.registerFeature("invisible", function() stopInvis(false) end)
+
+		local function startInvis()
+			local char = LP.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if not char or not hrp or not hum or hum.Health <= 0 then return false end
+			if Hub.isFlyOn and Hub.isFlyOn() and Hub.stopFly then pcall(Hub.stopFly) end
+			stopInvis(true)
+			invisOn = true
+			invisFeat.active = true
+			invisGen = invisGen + 1
+			local myGen = invisGen
+			invisSavedCF = hrp.CFrame
+			invisSavedAnchored = hrp.Anchored
+			invisHighCF = invisSavedCF + Vector3.new(0, 5000, 0)
+
+			local oldArch = char.Archivable
+			char.Archivable = true
+			local okClone, clone = pcall(function() return char:Clone() end)
+			char.Archivable = oldArch
+			if not okClone or not clone then
+				stopInvis(true)
+				notify(L("Ошибка", "Error"), L("Не удалось создать клон персонажа", "Failed to clone character"), "err")
+				return false
+			end
+			local desc = clone:GetDescendants()
+			for i = 1, #desc do
+				local v = desc[i]
+				if v:IsA("Script") or v:IsA("LocalScript") or v:IsA("ForceField") or v:IsA("Highlight")
+					or v:IsA("BillboardGui") or v:IsA("BodyMover") or v:IsA("LinearVelocity")
+					or v:IsA("AngularVelocity") or v:IsA("AlignPosition") or v:IsA("AlignOrientation")
+					or v:IsA("VectorForce") then
+					v:Destroy()
+				elseif v:IsA("BasePart") then
+					v.Anchored = false
+					v.Transparency = v.Name == "HumanoidRootPart" and 1 or math.max(v.Transparency, 0.5)
+				elseif v:IsA("Decal") or v:IsA("Texture") then
+					v.Transparency = math.max(v.Transparency, 0.5)
+				end
+			end
+			local gHum = clone:FindFirstChildOfClass("Humanoid")
+			local gHrp = clone:FindFirstChild("HumanoidRootPart")
+			if not gHum or not gHrp then
+				clone:Destroy()
+				stopInvis(true)
+				notify(L("Ошибка", "Error"), L("Ошибка клона персонажа", "Character clone invalid"), "err")
+				return false
+			end
+			pcall(function()
+				gHum.PlatformStand = false
+				gHum.Sit = false
+				gHum.AutoRotate = true
+				gHum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			end)
+			clone.Name = "MOPSI12_InvisGhost"
+			clone.Parent = workspace
+			gHrp.CFrame = invisSavedCF
+			invisModel = clone
+			Hub._invisModel = clone
+			if Settings.AntiKill and Hub.applyAntiKillToChar then
+				Hub.applyAntiKillToChar(clone)
+			end
+			bindGhostAnims(char, gHum)
+			local savedCamCF, savedCamType = freezeCam()
+			local cam = workspace.CurrentCamera
+			if cam then cam.CameraSubject = gHum end
+			hrp.CFrame = invisHighCF
+			zeroPartVel(hrp)
+
+			task.delay(0.08, function()
+				if not invisOn or invisGen ~= myGen or Hub.Unloaded or not char.Parent or not hrp.Parent then
+					unbindInvisCam()
+					if invisGen == myGen then stopInvis(true) end
+					return
+				end
+				hrp.CFrame = invisHighCF
+				hrp.Anchored = true
+				hum.PlatformStand = false
+				hum.Sit = false
+				zeroPartVel(hrp)
+				unbindInvisCam()
+				local c3 = workspace.CurrentCamera
+				if c3 then
+					c3.CameraType = savedCamType or Enum.CameraType.Custom
+					c3.CameraSubject = gHum
+					if savedCamCF then c3.CFrame = savedCamCF end
+				end
+				invisRenderJob = Scheduler:bind("RenderStepped", "invis_render", function()
+					if not invisOn or invisGen ~= myGen or Hub.Unloaded then return end
+					if not invisModel or not invisModel.Parent or not gHum or gHum.Health <= 0 then
+						stopInvis(true)
+						return
+					end
+					if hum.PlatformStand then hum.PlatformStand = false end
+					gHum.WalkSpeed = tonumber(Settings.WalkSpeed) or hum.WalkSpeed or 16
+					gHum.JumpPower = tonumber(Settings.JumpPower) or hum.JumpPower or 50
+					gHum:Move(hum.MoveDirection, false)
+					if hum.Jump and not (Hub.isFlyOn and Hub.isFlyOn()) and not Settings.CFrameFly then
+						gHum.Jump = true
+					end
+					local c4 = workspace.CurrentCamera
+					if c4 and c4.CameraType ~= Enum.CameraType.Scriptable and c4.CameraSubject ~= gHum then
+						c4.CameraSubject = gHum
+					end
+					if Settings.InvisShowBody then
+						syncBodyVisual(char, invisModel)
+					elseif bodyHl then
+						clearBodyVisual()
+					end
+				end)
+				table.insert(invisConns, UserInputService.JumpRequest:Connect(function()
+					if not invisOn or invisGen ~= myGen or Hub.Unloaded or (Hub.isFlyOn and Hub.isFlyOn()) or Settings.CFrameFly then return end
+					if gHum and gHum.Parent and (Settings.InfJump or gHum.FloorMaterial ~= Enum.Material.Air) then
+						gHum:ChangeState(Enum.HumanoidStateType.Jumping)
+					end
+				end))
+				invisHbJob = Scheduler:bind("Heartbeat", "invis_hb", function()
+					if not invisOn or invisGen ~= myGen or Hub.Unloaded then return end
+					if hrp and hrp.Parent and invisHighCF then
+						hrp.Anchored = true
+						hrp.CFrame = invisHighCF
+						zeroPartVel(hrp)
+					end
+					if Settings.Noclip and invisModel then
+						local chs = invisModel:GetChildren()
+						for i = 1, #chs do
+							if chs[i]:IsA("BasePart") and chs[i].CanCollide then
+								chs[i].CanCollide = false
+							end
+						end
+					end
+				end)
+				table.insert(invisConns, hum.Died:Connect(function()
+					if invisGen == myGen then stopInvis(true) end
+				end))
+				table.insert(invisConns, LP.CharacterAdded:Connect(function()
+					if invisGen == myGen then stopInvis(true) end
+				end))
+			end)
+			return true
+		end
+
+		CharSec:AddToggle({
+			Title = L("Невидимка", "Invisible"),
+			Default = false,
+			Callback = function(on)
+				if on then
+					if not startInvis() then
+						notify(L("Ошибка", "Error"), L("Персонаж не найден", "Character not found"), "err")
+					end
+				else
+					stopInvis(false)
+				end
+			end,
+		})
+		CharSec:AddToggle({
+			Title = L("Показать физ. тело (Невидимка)", "Show Real Body (Invisible)"),
+			Default = Settings.InvisShowBody == true,
+			Callback = function(on)
+				Settings.InvisShowBody = on == true
+				if on then syncBodyVisual(LP.Character, invisModel) else clearBodyVisual() end
+				Hub:SaveConfig()
+			end,
+		})
+		CoreScope:addFn(function() stopInvis(false) end)
+	end
+
+	-- ==================== Section 3: Предметы ====================
+	do
+		local ItemSec = MiscTab:AddSection(L("Предметы", "Items"))
+		local itemsMap = {}
+		local itemQuery = ""
+
+		local function giveItem(obj)
+			if not obj then return end
+			local bp = LP:FindFirstChild("Backpack") or LP:FindFirstChildOfClass("Backpack")
+			if bp then
+				pcall(function() obj:Clone().Parent = bp end)
+			end
+		end
+
+		local function scanItems(filter)
+			table.clear(itemsMap)
+			local names = {}
+			local fl = type(filter) == "string" and filter:lower() or ""
+			local sources = { ReplicatedStorage, workspace }
+			pcall(function() table.insert(sources, game:GetService("ServerStorage")) end)
+			pcall(function() table.insert(sources, game:GetService("StarterPack")) end)
+			local sg = LP:FindFirstChild("StarterGear")
+			if sg then table.insert(sources, sg) end
+			for i = 1, #sources do
+				local src = sources[i]
+				if src then
+					pcall(function()
+						local desc = src:GetDescendants()
+						for j = 1, #desc do
+							local v = desc[j]
+							if (v:IsA("Tool") or v:IsA("HopperBin")) and not itemsMap[v.Name] then
+								if fl == "" or v.Name:lower():find(fl, 1, true) then
+									itemsMap[v.Name] = v
+									table.insert(names, v.Name)
+								end
+							end
+						end
+					end)
+				end
+			end
+			table.sort(names)
+			return names
+		end
+
+		local itemDD = ItemSec:AddDropdown({
+			Title = L("Список предметов", "Items List"),
+			Options = {},
+			Searchable = true,
+			Callback = function(name)
+				if name and itemsMap[name] then
+					giveItem(itemsMap[name])
+				end
+			end,
+		})
+		ItemSec:AddInput({
+			Title = L("Поиск предмета", "Search Item"),
+			Placeholder = L("Название предмета", "Item name"),
+			ClearOnFocus = false,
+			Callback = function(q)
+				itemQuery = tostring(q or "")
+				itemDD:SetOptions(scanItems(itemQuery))
+			end,
+		})
+		ItemSec:AddButton({
+			Title = L("Обновить список предметов", "Refresh Items List"),
+			Callback = function()
+				local list = scanItems(itemQuery)
+				itemDD:SetOptions(list)
+				notify(L("Предметы", "Items"), L("Найдено: ", "Found: ") .. tostring(#list), "ok")
+			end,
+		})
+		ItemSec:AddButton({
+			Title = L("Выдать всё (ReplicatedStorage)", "Give All (ReplicatedStorage)"),
+			Callback = function()
+				local desc = ReplicatedStorage:GetDescendants()
+				for i = 1, #desc do
+					local v = desc[i]
+					if v:IsA("Tool") or v:IsA("HopperBin") then
+						giveItem(v)
+					end
+				end
+			end,
+		})
+	end
+
+	-- ==================== Section 4: Чат ====================
+	do
+		local ChatSec = MiscTab:AddSection(L("Чат", "Chat"))
+		local spamGen = 0
+
+		local function sendChat(msg)
+			local tcs = nil
+			pcall(function() tcs = game:GetService("TextChatService") end)
+			if tcs and Enum.ChatVersion and tcs.ChatVersion == Enum.ChatVersion.TextChatService then
+				local ch = tcs:FindFirstChild("RBXGeneral", true)
+				if ch and ch:IsA("TextChannel") then
+					pcall(function() ch:SendAsync(msg) end)
+					return
+				end
+			end
+			local dcs = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+			local smr = dcs and dcs:FindFirstChild("SayMessageRequest")
+			if smr then pcall(function() smr:FireServer(msg, "All") end) end
+		end
+
+		local function startSpam()
+			spamGen = spamGen + 1
+			local myGen = spamGen
+			task.spawn(function()
+				while Settings.ChatSpam and spamGen == myGen and not Hub.Unloaded do
+					pcall(sendChat, Settings.SpamMessage or "MOPSI-Hub")
+					local delaySec = math.max(0, (tonumber(Settings.SpamDelay) or 1000) / 1000)
+					if delaySec <= 0.25 then
+						task.wait(delaySec)
+					else
+						local waited = 0
+						while Settings.ChatSpam and spamGen == myGen and not Hub.Unloaded and waited < delaySec do
+							waited = waited + task.wait(0.2)
+						end
+					end
+				end
+			end)
+		end
+
+		local spamFeat = Hub.registerFeature("chat_spam", function()
+			Settings.ChatSpam = false
+			spamGen = spamGen + 1
+		end)
+
+		ChatSec:AddToggle({
+			Title = L("Включить спам", "Enable Spam"),
+			Default = Settings.ChatSpam == true,
+			Callback = function(on)
+				Settings.ChatSpam = on == true
+				spamFeat.active = on == true
+				spamGen = spamGen + 1
+				if on then startSpam() end
+				Hub:SaveConfig()
+			end,
+		})
+		if Settings.ChatSpam then spamFeat.active = true; startSpam() end
+		CoreScope:addFn(function() spamGen = spamGen + 1 end)
+
+		ChatSec:AddInput({
+			Title = L("Сообщение для спама", "Spam Message"),
+			Placeholder = L("Текст для спама", "Message text"),
+			Default = Settings.SpamMessage or "MOPSI-Hub",
+			ClearOnFocus = false,
+			Callback = function(txt)
+				Settings.SpamMessage = tostring(txt or "")
+				Hub:SaveConfig()
+			end,
+		})
+
+		local spamSlider = ChatSec:AddSlider({
+			Title = L("Задержка (Мс)", "Delay (ms)"),
+			Min = 0, Max = 10000, Step = 100,
+			Default = math.clamp(tonumber(Settings.SpamDelay) or 1000, 0, 10000),
+			Callback = function(v)
+				Settings.SpamDelay = v
+				Hub:SaveConfig()
+			end,
+		})
+		ChatSec:AddInput({
+			Title = L("Ввести задержку (Мс)", "Enter Delay (ms)"),
+			Placeholder = L("Число", "Number"),
+			Numeric = true, ClearOnSubmit = true,
+			Callback = function(raw)
+				local n = tonumber(raw)
+				if n and n >= 0 then
+					Settings.SpamDelay = n
+					spamSlider:SetValue(math.clamp(n, 0, 10000), true)
+					Hub:SaveConfig()
+					notify(L("Задержка спама", "Spam Delay"), L("Установлено: ", "Set to: ") .. tostring(n) .. L(" мс", " ms"), "ok")
+				end
+			end,
+		})
+	end
+
+	-- ==================== Section 5: Локальные скрипты ====================
+	do
+		local ScriptSec = MiscTab:AddSection(L("Локальные скрипты", "Local Scripts"))
+		local scriptsMap = {}
+		local selectedScript = ""
+		local scriptQuery = ""
+
+		local function scanScripts(filter)
+			table.clear(scriptsMap)
+			local names = {}
+			local fl = type(filter) == "string" and filter:lower() or ""
+			local okAll, all = pcall(function() return game:GetDescendants() end)
+			if not okAll or type(all) ~= "table" then return names end
+			for i = 1, #all do
+				local v = all[i]
+				pcall(function()
+					if v:IsA("LocalScript") and v.Name ~= "Animate" then
+						local fn = v:GetFullName()
+						if fl == "" or fn:lower():find(fl, 1, true) then
+							scriptsMap[fn] = v
+							table.insert(names, fn)
+						end
+					end
+				end)
+			end
+			table.sort(names)
+			return names
+		end
+
+		local scriptsDD = ScriptSec:AddDropdown({
+			Title = L("Выберите локальный скрипт", "Select Local Script"),
+			Options = {},
+			Searchable = true,
+			Callback = function(name)
+				selectedScript = tostring(name or "")
+				local s = scriptsMap[selectedScript]
+				if s then
+					notify(L("Скрипт выбран", "Script Selected"), L("Состояние: ", "State: ") .. (s.Disabled and L("Выключен", "Disabled") or L("Включен", "Enabled")), "info", 2)
+				end
+			end,
+		})
+		ScriptSec:AddInput({
+			Title = L("Поиск скрипта (название/путь)", "Search Script (name/path)"),
+			Placeholder = L("Название или путь", "Name or path"),
+			ClearOnFocus = false,
+			Callback = function(q)
+				scriptQuery = tostring(q or "")
+				scriptsDD:SetOptions(scanScripts(scriptQuery))
+			end,
+		})
+		ScriptSec:AddButton({
+			Title = L("Включить/Выключить выбранный скрипт", "Toggle Selected Script"),
+			Callback = function()
+				local s = scriptsMap[selectedScript]
+				if s then
+					s.Disabled = not s.Disabled
+					notify(L("Скрипт изменен", "Script Toggled"), s.Name .. (s.Disabled and L(" теперь ВЫКЛЮЧЕН", " is now DISABLED") or L(" теперь ВКЛЮЧЕН", " is now ENABLED")), "ok")
+				else
+					notify(L("Ошибка", "Error"), L("Сначала выберите скрипт из списка!", "Select a script from the list first!"), "err")
+				end
+			end,
+		})
+		ScriptSec:AddButton({
+			Title = L("Обновить список скриптов", "Refresh Scripts List"),
+			Callback = function()
+				local list = scanScripts(scriptQuery)
+				scriptsDD:SetOptions(list)
+				notify(L("Список обновлен", "List Updated"), L("Найдено локальных скриптов: ", "Local scripts found: ") .. tostring(#list), "ok")
+			end,
+		})
 	end
 end
 
