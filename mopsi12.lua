@@ -624,7 +624,7 @@ local DEFAULT_SETTINGS = {
 	MenuFont = "RobotoMono",
 	Transparency = 0,
 	NotifyScale = 100,
-	HideHotkeys = false,
+	HideHotkeys = true,
 	FloatingStats = false,
 	FloatingStatsPos = nil,
 	MenuKeybind = "RightAlt",
@@ -1023,12 +1023,18 @@ local win = ui:CreateWindow({
 	Title = "MOPSI-Hub",
 	Version = VERSION,
 	Author = "by @FAUSTssg",
+	BrandText = "Musaget UI",
 	MinimizeKey = Enum.KeyCode[Settings.MenuKeybind] or Enum.KeyCode.RightAlt,
 	Position = winPos,
 	Size = winSize,
 	ColumnThreshold = 620,
 	TwoColumnThreshold = 420,
 	ShowCounter = true,
+	ConfirmClose = true,
+	ConfirmCloseTitle = L("Выгрузка", "Unload"),
+	ConfirmCloseText = L("Вы действительно хотите закрыть меню и выгрузить скрипт?", "Are you sure you want to close the menu and unload the script?"),
+	ConfirmYesText = L("Выгрузить", "Unload"),
+	ConfirmNoText = L("Отмена", "Cancel"),
 	OnStateChange = function(st)
 		Settings.WindowPos = st.Position
 		Settings.WindowSize = st.Size
@@ -1309,19 +1315,21 @@ local FavSec = FavTab:AddSection(L("Избранные функции", "Favorit
 FavSec:AddParagraph({
 	Title = L("Подсказка", "Tip"),
 	Content = L(
-		"Нажмите на иконку звезды у любой функции, чтобы закрепить её здесь и создать плавающую кнопку на экране. ПКМ по кнопке или переключателю — назначить клавишу.",
-		"Click the star icon on any feature to pin it here and spawn a floating button on screen. Right-click a button or toggle to bind a key."
+		"Нажмите на звезду у любой функции, чтобы добавить её сюда (и нажмите звезду здесь, чтобы убрать её вместе с хоткеем). Плавающие хоткеи включаются отдельным переключателем ниже.",
+		"Click the star on any feature to pin it here (click the star here to remove it along with its floating hotkey). Floating hotkeys are toggled separately below."
 	),
 })
 
 local FavCtrlSec = FavTab:AddSection(L("Управление", "Controls"))
-local hideFavToggle = FavCtrlSec:AddToggle({
-	Title = L("Скрыть плавающие хоткеи", "Hide Floating Hotkeys"),
-	Default = Settings.HideHotkeys == true,
+local showHotkeysSetToggle = nil
+local showHotkeysFavToggle = FavCtrlSec:AddToggle({
+	Title = L("Показывать плавающие хоткеи", "Show Floating Hotkeys"),
+	Default = Settings.HideHotkeys ~= true,
 	Favorite = false,
 	Callback = function(v)
-		Settings.HideHotkeys = v == true
+		Settings.HideHotkeys = not (v == true)
 		ui:SetHideHotkeys(Settings.HideHotkeys)
+		if showHotkeysSetToggle then showHotkeysSetToggle:SetValue(v == true, true) end
 		Hub:SaveConfig()
 	end,
 })
@@ -5040,14 +5048,14 @@ MenuSec:AddToggle({
 	end,
 })
 
-MenuSec:AddToggle({
-	Title = L("Скрыть плавающие хоткеи", "Hide Floating Hotkeys"),
-	Default = Settings.HideHotkeys == true,
+showHotkeysSetToggle = MenuSec:AddToggle({
+	Title = L("Показывать плавающие хоткеи", "Show Floating Hotkeys"),
+	Default = Settings.HideHotkeys ~= true,
 	Favorite = false,
 	Callback = function(v)
-		Settings.HideHotkeys = v == true
+		Settings.HideHotkeys = not (v == true)
 		ui:SetHideHotkeys(Settings.HideHotkeys)
-		if hideFavToggle then hideFavToggle:SetValue(Settings.HideHotkeys, true) end
+		if showHotkeysFavToggle then showHotkeysFavToggle:SetValue(v == true, true) end
 		Hub:SaveConfig()
 	end,
 })
@@ -5339,7 +5347,14 @@ SysSec:AddButton({
 	Title = L("Выгрузить меню", "Unload Menu"),
 	Favorite = false,
 	Callback = function()
-		Hub:Unload()
+		ui:OpenConfirm({
+			Title = L("Выгрузка", "Unload"),
+			Content = L("Вы действительно хотите выгрузить скрипт?", "Are you sure you want to unload the script?"),
+			ConfirmText = L("Выгрузить", "Unload"),
+			CancelText = L("Отмена", "Cancel"),
+			Danger = true,
+			OnConfirm = function() Hub:Unload() end,
+		})
 	end,
 })
 
