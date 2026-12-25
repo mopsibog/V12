@@ -1619,10 +1619,6 @@ function MusagetUI.new(opts)
 			ZIndex = 500,
 		}, screenGui)
 		self._modal = backdrop
-		backdrop.MouseButton1Click:Connect(function()
-			if (os.clock() - (self._lastModalDragEnd or 0)) < 0.18 then return end
-			self:CloseModal()
-		end)
 
 		local vp = getViewport()
 		local _, S = getDeviceProfile(vp)
@@ -3100,7 +3096,7 @@ function MusagetUI.new(opts)
 		local hdrBtnSz = sc(24)
 		local showCounter = wcfg.ShowCounter ~= false
 		local counterW = sc(54)
-		local counterRight = hdrBtnSz * 2 + sc(14)
+		local counterRight = hdrBtnSz + sc(12)
 		local counterLbl = make("TextLabel", {
 			Size = UDim2.fromOffset(counterW, HEADER_H),
 			Position = UDim2.new(1, -counterRight, 0, 0),
@@ -3129,24 +3125,6 @@ function MusagetUI.new(opts)
 		self:_regTheme(brandLbl, "TextColor3", "SubText")
 		self:_regFont(brandLbl)
 
-		local minBtn = make("TextButton", {
-			Size = UDim2.fromOffset(hdrBtnSz, hdrBtnSz),
-			Position = UDim2.new(1, -(hdrBtnSz + sc(8)), 0.5, 0),
-			AnchorPoint = Vector2.new(1, 0.5),
-			BorderSizePixel = 0,
-			Text = "",
-			AutoButtonColor = false,
-			ZIndex = 12,
-		}, header)
-		self:_regTheme(minBtn, "BackgroundColor3", "Secondary")
-		local minIcon = self:_makeIcon("minus", {
-			Size = UDim2.fromOffset(sc(13), sc(13)),
-			Position = UDim2.fromScale(0.5, 0.5),
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			ZIndex = 13,
-		}, minBtn)
-		self:_regTheme(minIcon, "ImageColor3", "HeaderText")
-
 		local closeBtn = make("TextButton", {
 			Size = UDim2.fromOffset(hdrBtnSz, hdrBtnSz),
 			Position = UDim2.new(1, -sc(5), 0.5, 0),
@@ -3166,7 +3144,7 @@ function MusagetUI.new(opts)
 		self:_regTheme(closeIcon, "ImageColor3", "Err")
 
 		local dragHandle = make("TextButton", {
-			Size = UDim2.new(1, -(hdrBtnSz * 2 + sc(16)), 1, 0),
+			Size = UDim2.new(1, -(hdrBtnSz + sc(12)), 1, 0),
 			BackgroundTransparency = 1,
 			Text = "",
 			AutoButtonColor = false,
@@ -3232,7 +3210,7 @@ function MusagetUI.new(opts)
 		-- Pure Offset initial position prevents inset/scale jump on first grab!
 		local hideBtn = nil
 		local hideBtnSz = sc(44)
-		if isTouch or wcfg.AlwaysShowToggleButton then
+		if wcfg.AlwaysShowToggleButton ~= false then
 			local hx = clamp(vp.X - hideBtnSz - 12, 4, math.max(4, vp.X - hideBtnSz - 4))
 			local hy = clamp(round(vp.Y * 0.16), 4, math.max(4, vp.Y - hideBtnSz - 4))
 			hideBtn = make("ImageButton", {
@@ -3259,7 +3237,7 @@ function MusagetUI.new(opts)
 		local win = {
 			Root = root, Header = header, TabBar = tabBar, Body = bodyArea, HideButton = hideBtn,
 			MinimizeKey = wcfg.MinimizeKey or Enum.KeyCode.RightAlt,
-			Collapsed = false, Hidden = false, Tabs = {}, ActiveTab = nil,
+			Hidden = false, Tabs = {}, ActiveTab = nil,
 			ColumnThreshold = colThreshold,
 			TwoColumnThreshold = twoColThreshold,
 			DeviceKind = deviceKind,
@@ -3335,16 +3313,6 @@ function MusagetUI.new(opts)
 			end
 		end
 
-		function win:SetCollapsed(flag)
-			self.Collapsed = flag == true
-			tabBar.Visible = not self.Collapsed
-			tabLine.Visible = not self.Collapsed
-			bodyArea.Visible = not self.Collapsed
-			resizeHandle.Visible = not self.Collapsed
-			lib:_setIcon(minIcon, self.Collapsed and "restore" or "minus")
-			root.Size = UDim2.fromOffset(self._curW, self.Collapsed and HEADER_H or self._curH)
-		end
-
 		function win:ToggleVisible()
 			self.Hidden = not self.Hidden
 			root.Visible = not self.Hidden
@@ -3372,7 +3340,6 @@ function MusagetUI.new(opts)
 			self:_commitBodySize()
 		end
 
-		minBtn.MouseButton1Click:Connect(function() win:SetCollapsed(not win.Collapsed) end)
 		closeBtn.MouseButton1Click:Connect(function()
 			local function doClose()
 				if type(win.OnClose) == "function" then pcall(win.OnClose) else lib:Destroy() end
@@ -3401,14 +3368,13 @@ function MusagetUI.new(opts)
 			if not isPointerDown(inp) then return end
 			local startPos = Vector2.new(root.Position.X.Offset, root.Position.Y.Offset)
 			local vps = getViewport()
-			local ah = win.Collapsed and HEADER_H or win._curH
 			lib:_beginDrag(inp, {
 				deadzone = 6,
 				immediate = false,
 				onMove = function(pos, startMouse)
 					local d = pos - startMouse
 					local nx = clamp(round(startPos.X + d.X), 4, math.max(4, vps.X - win._curW - 4))
-					local ny = clamp(round(startPos.Y + d.Y), 4, math.max(4, vps.Y - ah - 4))
+					local ny = clamp(round(startPos.Y + d.Y), 4, math.max(4, vps.Y - win._curH - 4))
 					root.Position = UDim2.fromOffset(nx, ny)
 				end,
 				onEnd = function(_, started)
@@ -3421,7 +3387,7 @@ function MusagetUI.new(opts)
 		-- While dragging corner, ONLY root.Size changes (bodyArea stays frozen!).
 		-- On mouse/touch release, bodyArea & active tab commit the new geometry ONCE.
 		resizeHandle.InputBegan:Connect(function(inp)
-			if win.Collapsed or not isPointerDown(inp) then return end
+			if not isPointerDown(inp) then return end
 			local startSize = Vector2.new(win._curW, win._curH)
 			local vps = getViewport()
 			local lw = math.max(minW, vps.X - root.Position.X.Offset - 4)

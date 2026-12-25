@@ -5676,21 +5676,31 @@ do
 		local myGen = refreshGen
 		animate.Disabled = true
 		stopAllTracks(animator)
-		animate.Disabled = false
-		local savedWS = hum.WalkSpeed
-		if savedWS ~= 0 then
-			hum.WalkSpeed = 0
-			task.delay(0.03, function()
-				if Hub.Unloaded or myGen ~= refreshGen then return end
-				local _, curHum, _, curAnimator = getCharAnimRefs()
-				if curHum and curHum.WalkSpeed == 0 then
-					curHum.WalkSpeed = savedWS
+		task.spawn(function()
+			-- Wait 1 full frame so Roblox terminates the previous Animate thread & clears stopped tracks
+			task.wait()
+			if Hub.Unloaded or myGen ~= refreshGen then return end
+			local _, curHum, curAnim, curAnimator = getCharAnimRefs()
+			if not curHum or not curAnim then return end
+			curAnim.Disabled = false
+			-- Wait 1 frame for the fresh Animate thread to initialize & read updated AnimationIds
+			task.wait()
+			if Hub.Unloaded or myGen ~= refreshGen then return end
+			local _, h2, _, a2 = getCharAnimRefs()
+			if h2 and h2.Parent then
+				local savedWS = h2.WalkSpeed
+				if savedWS ~= 0 then
+					h2.WalkSpeed = 0
+					task.wait()
+					if not Hub.Unloaded and myGen == refreshGen and h2.Parent and h2.WalkSpeed == 0 then
+						h2.WalkSpeed = savedWS
+					end
 				end
-				adjustPlayingSpeed(curAnimator, speed or Settings.AnimationSpeed or 1)
-			end)
-		else
-			adjustPlayingSpeed(animator, speed or Settings.AnimationSpeed or 1)
-		end
+			end
+			if a2 then
+				adjustPlayingSpeed(a2, speed or Settings.AnimationSpeed or 1)
+			end
+		end)
 	end
 
 	local function setFolderAnimId(animate, folderName, childName, rawId)
@@ -5871,11 +5881,35 @@ do
 		end, 10)
 	end
 
+	local emoteGen = 0
+	local function setHighestPriority(track)
+		local ok = pcall(function()
+			track.Priority = Enum.AnimationPriority.Action4
+		end)
+		if not ok then
+			pcall(function() track.Priority = Enum.AnimationPriority.Action end)
+		end
+	end
+
+	local function preloadAnimAsync(animObj)
+		if not animObj then return end
+		pcall(function()
+			local cp = game:GetService("ContentProvider")
+			if cp and type(cp.PreloadAsync) == "function" then
+				cp:PreloadAsync({ animObj })
+			end
+		end)
+	end
+
 	local function playEmoteById(rawId, isPose)
 		local asset = toAssetId(rawId)
 		if not asset then return nil end
 		local _, hum, animate, animator = getCharAnimRefs()
 		if not hum or not animator then return nil end
+		-- Cancel any in-flight pack refreshAnimate coroutine so it cannot re-enable Animate or touch tracks
+		refreshGen = refreshGen + 1
+		emoteGen = emoteGen + 1
+		local myEmoteGen = emoteGen
 		if not isPose then
 			stopActivePose(true)
 		end
@@ -5885,16 +5919,18 @@ do
 			animate.Disabled = true
 		end
 		stopAllTracks(animator)
+		local initSpd = isPose and 1 or (Settings.AnimationSpeed or 1)
 		local track = nil
 		local animObj = nil
 		local ok = pcall(function()
 			animObj = Instance.new("Animation")
 			animObj.AnimationId = asset
 			track = animator:LoadAnimation(animObj)
-			track.Priority = Enum.AnimationPriority.Action
+			setHighestPriority(track)
 			track.Looped = true
-			track:Play(0, 1, isPose and 1 or (Settings.AnimationSpeed or 1))
-			track:AdjustSpeed(isPose and 1 or (Settings.AnimationSpeed or 1))
+			track:Play(0, 1, initSpd)
+			pcall(function() track:AdjustWeight(1, 0) end)
+			track:AdjustSpeed(initSpd)
 		end)
 		if not ok or not track then
 			if animObj then pcall(function() animObj:Destroy() end) end
@@ -5904,6 +5940,32 @@ do
 		activeAnimObj = animObj
 		activeEmoteTrack = track
 		if emoteFeat then emoteFeat.active = true end
+
+		-- If asset isn't cached yet (Length == 0), preload it and re-kick Play() once ready
+		-- so Roblox's Animator commits the loaded keyframes instead of staying in neutral T-pose
+		if not (track.Length and track.Length > 0) then
+			task.spawn(function()
+				preloadAnimAsync(animObj)
+				local t0 = os.clock()
+				while not Hub.Unloaded and emoteGen == myEmoteGen and activeEmoteTrack == track do
+					if track.Length and track.Length > 0 then
+						if not isPose then
+							local s = Settings.AnimationSpeed or 1
+							pcall(function()
+								setHighestPriority(track)
+								if not track.IsPlaying then track:Play(0, 1, s) end
+								pcall(function() track:AdjustWeight(1, 0) end)
+								track:AdjustSpeed(s)
+							end)
+						end
+						break
+					end
+					if os.clock() - t0 > 6 then break end
+					task.wait(0.05)
+				end
+			end)
+		end
+
 		if not isPose then
 			startMoveWatchIfNeeded()
 		end
@@ -6242,12 +6304,29 @@ do
 							end
 						end
 						updateInfo()
-						-- Wait until the animation asset actually loads (track.Length > 0) before seeking & freezing
-						local poseApplied = false
+						-- 3-phase pose commit prevents Roblox's Animator from locking on neutral T-pose:
+						-- Phase 0: wait until track.Length > 0 (do NOT freeze at Speed=0 while unloaded)
+						-- Phase 1: seek to target TimePosition and let the Animator evaluate 2 frames at speed 0.01
+						-- Phase 2: re-seek TimePosition, freeze at p.spd (0), and guard IsPlaying / Sit / loopPct
+						local phase = 0 -- 0 = waiting_load, 1 = settle_frames, 2 = settled
+						local settleLeft = 2
 						local poseStart = os.clock()
 						local lastLoop = poseStart
-						if setTrackPct(activeEmoteTrack, p.pct, p.spd) then
-							poseApplied = true
+						local lastGuard = poseStart
+						local function seekTrack(tr, pct, spd)
+							pcall(function()
+								setHighestPriority(tr)
+								if tr.IsPlaying == false then
+									tr:Play(0, 1, spd or 1)
+								end
+								pcall(function() tr:AdjustWeight(1, 0) end)
+								if pct ~= nil and tr.Length and tr.Length > 0 then
+									tr.TimePosition = (pct / 100) * tr.Length
+								end
+								if spd ~= nil then
+									tr:AdjustSpeed(spd)
+								end
+							end)
 						end
 						poseJob = Scheduler:bind("Heartbeat", "anim_pose", function()
 							if Hub.Unloaded or myGen ~= poseGen or activePoseName ~= p.name then
@@ -6260,25 +6339,47 @@ do
 							end
 							local tr = activeEmoteTrack
 							if not tr then return end
-							if not poseApplied then
-								if setTrackPct(tr, p.pct, p.spd) then
-									poseApplied = true
-									lastLoop = os.clock()
+							if phase == 0 then
+								if tr.Length and tr.Length > 0 then
+									if p.spd == 0 then
+										phase = 1
+										settleLeft = 2
+										seekTrack(tr, p.pct, 0.01)
+									else
+										phase = 2
+										lastLoop = os.clock()
+										seekTrack(tr, p.pct, p.spd)
+									end
 								elseif os.clock() - poseStart > 6 then
-									-- Fallback timeout so we never poll forever on broken IDs
-									poseApplied = true
+									phase = 2
 									pcall(function()
 										if p.spd ~= nil then tr:AdjustSpeed(p.spd) end
 									end)
 								end
-							elseif p.loopPct then
+							elseif phase == 1 then
+								settleLeft = settleLeft - 1
+								if settleLeft > 0 then
+									seekTrack(tr, p.pct, 0.01)
+								else
+									phase = 2
+									lastLoop = os.clock()
+									lastGuard = lastLoop
+									seekTrack(tr, p.pct, p.spd)
+								end
+							else
 								local now = os.clock()
-								if now - lastLoop >= (p.loopInterval or 6) then
-									lastLoop = now
-									setTrackPct(tr, p.loopPct, nil)
+								if now - lastGuard >= 0.25 then
+									lastGuard = now
+									if tr.IsPlaying == false then
+										seekTrack(tr, p.pct, p.spd)
+									end
+									if p.loopPct and now - lastLoop >= (p.loopInterval or 6) then
+										lastLoop = now
+										setTrackPct(tr, p.loopPct, nil)
+									end
 								end
 							end
-						end, 15)
+						end)
 					else
 						if activePoseName == p.name then
 							stopActivePose(false)
