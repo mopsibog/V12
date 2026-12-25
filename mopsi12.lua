@@ -445,6 +445,71 @@ function Hub.registerFeature(id, disableFn)
 	return feat
 end
 
+local function captureOrigAnims(char)
+	if not char then return end
+	if next(Hub.Cache.OrigAnims) ~= nil then return end
+	-- Reuse true originals preserved across reloads for this exact character
+	if ENV.MOPSI_ORIG_ANIMS_CHAR == char and type(ENV.MOPSI_ORIG_ANIMS) == "table" and next(ENV.MOPSI_ORIG_ANIMS) ~= nil then
+		Hub.Cache.OrigAnims = ENV.MOPSI_ORIG_ANIMS
+		return
+	end
+	local anim = char:FindFirstChild("Animate")
+	if not anim then return end
+	local function grab(path, childName)
+		local folder = anim:FindFirstChild(path)
+		local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
+		if obj and obj:IsA("Animation") then
+			return obj.AnimationId
+		end
+		return nil
+	end
+	local function grabWeight(childName)
+		local folder = anim:FindFirstChild("idle")
+		local obj = folder and folder:FindFirstChild(childName)
+		local wt = obj and obj:FindFirstChild("Weight")
+		return wt and tonumber(wt.Value) or nil
+	end
+	local function grabList(path)
+		local folder = anim:FindFirstChild(path)
+		if not folder then return nil end
+		local map = {}
+		local chs = folder:GetChildren()
+		for i = 1, #chs do
+			if chs[i]:IsA("Animation") then
+				map[chs[i].Name] = chs[i].AnimationId
+			end
+		end
+		return next(map) ~= nil and map or nil
+	end
+	local captured = {
+		idle1 = grab("idle", "Animation1"),
+		idle2 = grab("idle", "Animation2"),
+		idle1Weight = grabWeight("Animation1"),
+		idle2Weight = grabWeight("Animation2"),
+		pose = grab("pose"),
+		walk = grab("walk"),
+		run = grab("run"),
+		jump = grab("jump"),
+		climb = grab("climb"),
+		fall = grab("fall"),
+		swim = grab("swim"),
+		swimidle = grab("swimidle"),
+		wave = grab("wave"),
+		laugh = grab("laugh"),
+		cheer = grab("cheer"),
+		point = grab("point"),
+		sit = grab("sit"),
+		dance = grabList("dance"),
+		dance2 = grabList("dance2"),
+		dance3 = grabList("dance3"),
+	}
+	if captured.idle1 or captured.walk or captured.run then
+		Hub.Cache.OrigAnims = captured
+		ENV.MOPSI_ORIG_ANIMS_CHAR = char
+		ENV.MOPSI_ORIG_ANIMS = captured
+	end
+end
+
 local function captureOriginals()
 	local hum = Hub.Cache.Humanoid
 	local cam = workspace.CurrentCamera
@@ -468,57 +533,7 @@ local function captureOriginals()
 		ExposureCompensation = Lighting.ExposureCompensation,
 		ShadowSoftness = Lighting.ShadowSoftness,
 	}
-	local anim = Hub.Cache.Animate
-	if anim and next(Hub.Cache.OrigAnims) == nil then
-		local function grab(path, childName)
-			local folder = anim:FindFirstChild(path)
-			local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
-			if obj and obj:IsA("Animation") then
-				return obj.AnimationId
-			end
-			return nil
-		end
-		local function grabWeight(childName)
-			local folder = anim:FindFirstChild("idle")
-			local obj = folder and folder:FindFirstChild(childName)
-			local wt = obj and obj:FindFirstChild("Weight")
-			return wt and tonumber(wt.Value) or nil
-		end
-		local function grabList(path)
-			local folder = anim:FindFirstChild(path)
-			if not folder then return nil end
-			local map = {}
-			local chs = folder:GetChildren()
-			for i = 1, #chs do
-				if chs[i]:IsA("Animation") then
-					map[chs[i].Name] = chs[i].AnimationId
-				end
-			end
-			return next(map) ~= nil and map or nil
-		end
-		Hub.Cache.OrigAnims = {
-			idle1 = grab("idle", "Animation1"),
-			idle2 = grab("idle", "Animation2"),
-			idle1Weight = grabWeight("Animation1"),
-			idle2Weight = grabWeight("Animation2"),
-			pose = grab("pose"),
-			walk = grab("walk"),
-			run = grab("run"),
-			jump = grab("jump"),
-			climb = grab("climb"),
-			fall = grab("fall"),
-			swim = grab("swim"),
-			swimidle = grab("swimidle"),
-			wave = grab("wave"),
-			laugh = grab("laugh"),
-			cheer = grab("cheer"),
-			point = grab("point"),
-			sit = grab("sit"),
-			dance = grabList("dance"),
-			dance2 = grabList("dance2"),
-			dance3 = grabList("dance3"),
-		}
-	end
+	captureOrigAnims(Hub.Cache.Character or LP.Character)
 end
 
 local function rebuildPlayerLabels()
@@ -582,12 +597,14 @@ local function onCharacterAdded(char)
 			Hub.Cache.Animate = char:FindFirstChild("Animate")
 			Hub.Cache.Animator = Hub.Cache.Humanoid and Hub.Cache.Humanoid:FindFirstChild("Animator") or nil
 			if next(Hub.Cache.Orig) == nil then captureOriginals() end
+			if next(Hub.Cache.OrigAnims) == nil then captureOrigAnims(char) end
 			for i = 1, #Hub._charListeners do
 				pcall(Hub._charListeners[i], char, Hub.Cache.Humanoid, Hub.Cache.HRP)
 			end
 		end)
 	else
 		if next(Hub.Cache.Orig) == nil then captureOriginals() end
+		if next(Hub.Cache.OrigAnims) == nil then captureOrigAnims(char) end
 		for i = 1, #Hub._charListeners do
 			pcall(Hub._charListeners[i], char, Hub.Cache.Humanoid, Hub.Cache.HRP)
 		end
@@ -1145,71 +1162,102 @@ function Hub:Unload()
 			hum.PlatformStand = false
 			hum.AutoRotate = true
 		end
-		-- Synchronously restore original animations & speed on unload
-		if ch then
-			local oa = Hub.Cache.OrigAnims
-			local animate = ch:FindFirstChild("Animate")
-			local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum) or nil
-			if animate then animate.Disabled = true end
-			if animator then
-				pcall(function()
-					local tracks = animator:GetPlayingAnimationTracks()
-					for i = 1, #tracks do
-						pcall(function() tracks[i]:AdjustSpeed(1) end)
-						pcall(function() tracks[i]:Stop(0) end)
-					end
-				end)
-			end
-			if animate and oa and next(oa) ~= nil then
-				local function put(folderName, childName, val)
-					if type(val) ~= "string" then return end
-					local folder = animate:FindFirstChild(folderName)
-					local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
-					if obj and obj:IsA("Animation") then obj.AnimationId = val end
-				end
-				local function putList(folderName, map)
-					if type(map) ~= "table" then return end
-					local folder = animate:FindFirstChild(folderName)
-					if not folder then return end
-					for name, aid in pairs(map) do
-						local obj = folder:FindFirstChild(name)
-						if obj and obj:IsA("Animation") then obj.AnimationId = aid end
-					end
-				end
-				put("idle", "Animation1", oa.idle1)
-				put("idle", "Animation2", oa.idle2)
-				local idleFolder = animate:FindFirstChild("idle")
-				if idleFolder then
-					local a1 = idleFolder:FindFirstChild("Animation1")
-					local w1 = a1 and a1:FindFirstChild("Weight")
-					if w1 and oa.idle1Weight ~= nil then w1.Value = oa.idle1Weight end
-					local a2 = idleFolder:FindFirstChild("Animation2")
-					local w2 = a2 and a2:FindFirstChild("Weight")
-					if w2 and oa.idle2Weight ~= nil then w2.Value = oa.idle2Weight end
-				end
-				put("pose", nil, oa.pose)
-				put("walk", nil, oa.walk)
-				put("run", nil, oa.run)
-				put("jump", nil, oa.jump)
-				put("climb", nil, oa.climb)
-				put("fall", nil, oa.fall)
-				put("swim", nil, oa.swim)
-				put("swimidle", nil, oa.swimidle)
-				put("wave", nil, oa.wave)
-				put("laugh", nil, oa.laugh)
-				put("cheer", nil, oa.cheer)
-				put("point", nil, oa.point)
-				put("sit", nil, oa.sit)
-				putList("dance", oa.dance)
-				putList("dance2", oa.dance2)
-				putList("dance3", oa.dance3)
-			end
-			if animate then animate.Disabled = false end
-		end
 	end)
 
 	CharScope:destroy()
 	CoreScope:destroy()
+
+	-- Restore original animations AFTER CoreScope disconnects AnimationPlayed speed hook,
+	-- and reboot Animate across real frames so Roblox reliably drops old tracks and starts default idle
+	pcall(function()
+		local ch = LP.Character
+		if not ch then return end
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		local oa = (next(Hub.Cache.OrigAnims) ~= nil and Hub.Cache.OrigAnims)
+			or (ENV.MOPSI_ORIG_ANIMS_CHAR == ch and ENV.MOPSI_ORIG_ANIMS)
+			or nil
+		local animate = ch:FindFirstChild("Animate")
+		local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum) or nil
+		if animate then animate.Disabled = true end
+		if animator then
+			pcall(function()
+				local tracks = animator:GetPlayingAnimationTracks()
+				for i = 1, #tracks do
+					pcall(function() tracks[i]:AdjustSpeed(1) end)
+					pcall(function() tracks[i]:Stop(0) end)
+				end
+			end)
+		end
+		if animate and oa and next(oa) ~= nil then
+			local function put(folderName, childName, val)
+				if type(val) ~= "string" then return end
+				local folder = animate:FindFirstChild(folderName)
+				local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
+				if obj and obj:IsA("Animation") then obj.AnimationId = val end
+			end
+			local function putList(folderName, map)
+				if type(map) ~= "table" then return end
+				local folder = animate:FindFirstChild(folderName)
+				if not folder then return end
+				for name, aid in pairs(map) do
+					local obj = folder:FindFirstChild(name)
+					if obj and obj:IsA("Animation") then obj.AnimationId = aid end
+				end
+			end
+			put("idle", "Animation1", oa.idle1)
+			put("idle", "Animation2", oa.idle2)
+			local idleFolder = animate:FindFirstChild("idle")
+			if idleFolder then
+				local a1 = idleFolder:FindFirstChild("Animation1")
+				local w1 = a1 and a1:FindFirstChild("Weight")
+				if w1 and oa.idle1Weight ~= nil then w1.Value = oa.idle1Weight end
+				local a2 = idleFolder:FindFirstChild("Animation2")
+				local w2 = a2 and a2:FindFirstChild("Weight")
+				if w2 and oa.idle2Weight ~= nil then w2.Value = oa.idle2Weight end
+			end
+			put("pose", nil, oa.pose)
+			put("walk", nil, oa.walk)
+			put("run", nil, oa.run)
+			put("jump", nil, oa.jump)
+			put("climb", nil, oa.climb)
+			put("fall", nil, oa.fall)
+			put("swim", nil, oa.swim)
+			put("swimidle", nil, oa.swimidle)
+			put("wave", nil, oa.wave)
+			put("laugh", nil, oa.laugh)
+			put("cheer", nil, oa.cheer)
+			put("point", nil, oa.point)
+			put("sit", nil, oa.sit)
+			putList("dance", oa.dance)
+			putList("dance2", oa.dance2)
+			putList("dance3", oa.dance3)
+		end
+		if animate then
+			local savedWS = hum and hum.WalkSpeed or nil
+			task.spawn(function()
+				task.wait()
+				if animate.Parent then
+					animate.Disabled = false
+				end
+				task.wait()
+				if hum and hum.Parent and savedWS and savedWS ~= 0 then
+					hum.WalkSpeed = 0
+					task.wait()
+					if hum.Parent and hum.WalkSpeed == 0 then
+						hum.WalkSpeed = savedWS
+					end
+				end
+				if animator then
+					pcall(function()
+						local tracks = animator:GetPlayingAnimationTracks()
+						for i = 1, #tracks do
+							pcall(function() tracks[i]:AdjustSpeed(1) end)
+						end
+					end)
+				end
+			end)
+		end
+	end)
 
 	if self.UI and not self.UI.Destroyed then
 		pcall(self.UI.Destroy, self.UI)
@@ -5731,8 +5779,9 @@ do
 
 	local function applyPack(p)
 		if type(p) ~= "table" then return end
-		local _, _, animate = getCharAnimRefs()
+		local ch, _, animate = getCharAnimRefs()
 		if not animate then return end
+		captureOrigAnims(ch)
 		setFolderAnimId(animate, "idle", "Animation1", p.Idle)
 		setFolderAnimId(animate, "idle", "Animation2", p.Idle2)
 		setIdleWeights(animate, p.Weight or 9, p.Weight2 or 1)
@@ -5749,8 +5798,9 @@ do
 	local function applySlot(slot, rawId)
 		local asset = toAssetId(rawId)
 		if not asset then return end
-		local _, _, animate = getCharAnimRefs()
+		local ch, _, animate = getCharAnimRefs()
 		if not animate then return end
+		captureOrigAnims(ch)
 		if slot == "idle1" then
 			setFolderAnimId(animate, "idle", "Animation1", asset)
 			setFolderAnimId(animate, "pose", nil, asset)
