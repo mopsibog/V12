@@ -267,11 +267,41 @@ MusagetUI.FontNames = {
 	"Michroma", "SpecialElite", "Fantasy", "SciFi", "Arcade", "Arial",
 }
 
+local RECT_64 = Vector2.new(64, 64)
+local SHEET_A = "rbxassetid://124334518624683"
+local SHEET_B = "rbxassetid://113826256227095"
+local SHEET_C = "rbxassetid://129900432084566"
+local SHEET_J = "rbxassetid://139123669104105"
+local SHEET_K = "rbxassetid://83798598825627"
+local SHEET_L = "rbxassetid://93555120675964"
+
 MusagetUI.Icons = {
-	home = "⌂", star = "★", star_off = "☆", skull = "×", eye = "◉", zap = "⚡",
-	box = "□", play = "▶", sparkles = "✦", hammer = "⚒", crosshair = "⊕",
-	shield = "◈", settings = "⚙", search = "⌕", close = "×", minus = "−",
-	plus = "+", chevron_right = "›", chevron_down = "⌄",
+	home          = { Image = SHEET_C, ImageRectOffset = Vector2.new(448, 960), ImageRectSize = RECT_64 },
+	house         = { Image = SHEET_C, ImageRectOffset = Vector2.new(448, 960), ImageRectSize = RECT_64 },
+	star          = { Image = SHEET_K, ImageRectOffset = Vector2.new(640, 640), ImageRectSize = RECT_64 },
+	star_off      = { Image = SHEET_K, ImageRectOffset = Vector2.new(640, 640), ImageRectSize = RECT_64 },
+	skull         = { Image = SHEET_K, ImageRectOffset = Vector2.new(896, 256), ImageRectSize = RECT_64 },
+	eye           = { Image = SHEET_C, ImageRectOffset = Vector2.new(384, 64),  ImageRectSize = RECT_64 },
+	zap           = { Image = SHEET_L, ImageRectOffset = Vector2.new(320, 448), ImageRectSize = RECT_64 },
+	box           = { Image = SHEET_A, ImageRectOffset = Vector2.new(256, 832), ImageRectSize = RECT_64 },
+	play          = { Image = SHEET_J, ImageRectOffset = Vector2.new(384, 640), ImageRectSize = RECT_64 },
+	sparkles      = { Image = SHEET_K, ImageRectOffset = Vector2.new(0, 384),   ImageRectSize = RECT_64 },
+	hammer        = { Image = SHEET_C, ImageRectOffset = Vector2.new(896, 768), ImageRectSize = RECT_64 },
+	crosshair     = { Image = SHEET_B, ImageRectOffset = Vector2.new(0, 832),   ImageRectSize = RECT_64 },
+	shield        = { Image = SHEET_K, ImageRectOffset = Vector2.new(384, 192), ImageRectSize = RECT_64 },
+	settings      = { Image = SHEET_K, ImageRectOffset = Vector2.new(384, 128), ImageRectSize = RECT_64 },
+	search        = { Image = SHEET_K, ImageRectOffset = Vector2.new(640, 64),  ImageRectSize = RECT_64 },
+	close         = { Image = "rbxassetid://9886659671" },
+	minus         = { Image = "rbxassetid://9886659276" },
+	max           = { Image = "rbxassetid://9886659406" },
+	restore       = { Image = "rbxassetid://9886659001" },
+	plus          = { Image = "rbxassetid://9886659001" },
+	x             = { Image = SHEET_L, ImageRectOffset = Vector2.new(128, 448), ImageRectSize = RECT_64 },
+	chevron_right = { Image = SHEET_B, ImageRectOffset = Vector2.new(448, 192), ImageRectSize = RECT_64 },
+	chevron_down  = { Image = SHEET_B, ImageRectOffset = Vector2.new(192, 192), ImageRectSize = RECT_64 },
+	chevron_up    = { Image = SHEET_B, ImageRectOffset = Vector2.new(512, 192), ImageRectSize = RECT_64 },
+	circle        = { Image = SHEET_B, ImageRectOffset = Vector2.new(960, 384), ImageRectSize = RECT_64 },
+	check         = { Image = SHEET_B, ImageRectOffset = Vector2.new(0, 192),   ImageRectSize = RECT_64 },
 }
 
 local HUE_SEQUENCE = ColorSequence.new({
@@ -311,6 +341,7 @@ function MusagetUI.new(opts)
 		Favorites = {},
 		FavoriteSet = {},
 		Hotkeys = {},
+		FloatingHotkeys = {},
 		HideHotkeys = opts.HideHotkeys == true,
 		FeatureRegistry = {},
 		FeatureOrder = {},
@@ -318,6 +349,7 @@ function MusagetUI.new(opts)
 		LoadedFeatures = 0,
 		OnFavoriteChange = opts.OnFavoriteChange,
 		OnHotkeyChange = opts.OnHotkeyChange,
+		OnFloatingHotkeyChange = opts.OnFloatingHotkeyChange,
 		OnThemeChange = opts.OnThemeChange,
 		OnFontChange = opts.OnFontChange,
 		_conns = {},
@@ -337,6 +369,7 @@ function MusagetUI.new(opts)
 		_favTab = nil,
 		_favSection = nil,
 		_favControls = {},
+		_floatingCards = {},
 		_listeningBind = nil,
 	}
 
@@ -363,6 +396,19 @@ function MusagetUI.new(opts)
 		end
 	end
 
+	if type(opts.FloatingHotkeys) == "table" then
+		for id, layout in pairs(opts.FloatingHotkeys) do
+			if type(id) == "string" and type(layout) == "table" then
+				lib.FloatingHotkeys[id] = {
+					x = tonumber(layout.x),
+					y = tonumber(layout.y),
+					w = tonumber(layout.w),
+					h = tonumber(layout.h),
+				}
+			end
+		end
+	end
+
 	local parent = resolveGuiParent()
 	local guiName = opts.GuiName or "MusagetUI_Root"
 	local instRegistry = getInstanceRegistry()
@@ -378,6 +424,8 @@ function MusagetUI.new(opts)
 		if old then pcall(function() old:Destroy() end) end
 		local oldHk = parent:FindFirstChild(guiName .. "_Hotkeys")
 		if oldHk then pcall(function() oldHk:Destroy() end) end
+		local oldFhk = parent:FindFirstChild(guiName .. "_FloatingHotkeys")
+		if oldFhk then pcall(function() oldFhk:Destroy() end) end
 	end
 
 	local screenGui = make("ScreenGui", {
@@ -540,15 +588,55 @@ function MusagetUI.new(opts)
 		for i = 1, #f do fb[f[i]] = nil end
 	end
 
-	function lib:_iconText(name)
+	function lib:_getIcon(name)
 		local v = MusagetUI.Icons[name]
-		if type(v) == "string" and not v:find("^rbxasset") then return v end
-		return ""
+		if type(v) == "table" and type(v.Image) == "string" then
+			return v
+		elseif type(v) == "string" and v ~= "" then
+			return { Image = v, ImageRectOffset = Vector2.zero, ImageRectSize = Vector2.zero }
+		end
+		return nil
+	end
+
+	function lib:_setIcon(imgObj, name)
+		if not imgObj then return end
+		local ic = self:_getIcon(name)
+		if ic then
+			imgObj.Image = ic.Image
+			imgObj.ImageRectOffset = ic.ImageRectOffset or Vector2.zero
+			imgObj.ImageRectSize = ic.ImageRectSize or Vector2.zero
+		else
+			imgObj.Image = ""
+			imgObj.ImageRectOffset = Vector2.zero
+			imgObj.ImageRectSize = Vector2.zero
+		end
+	end
+
+	function lib:_makeIcon(name, props, parentObj)
+		local img = make("ImageLabel", {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ScaleType = Enum.ScaleType.Fit,
+		}, parentObj)
+		if props then
+			for k, v in pairs(props) do
+				img[k] = v
+			end
+		end
+		self:_setIcon(img, name)
+		return img
 	end
 
 	function lib:RegisterIcon(name, value)
-		if type(name) == "string" and type(value) == "string" then
-			MusagetUI.Icons[name] = value
+		if type(name) ~= "string" then return end
+		if type(value) == "table" and type(value.Image) == "string" then
+			MusagetUI.Icons[name] = {
+				Image = value.Image,
+				ImageRectOffset = value.ImageRectOffset or Vector2.zero,
+				ImageRectSize = value.ImageRectSize or Vector2.zero,
+			}
+		elseif type(value) == "string" and value ~= "" then
+			MusagetUI.Icons[name] = { Image = value }
 		end
 	end
 
@@ -914,12 +1002,17 @@ function MusagetUI.new(opts)
 			Position = UDim2.new(1, -27, 0.5, 0),
 			AnchorPoint = Vector2.new(0, 0.5),
 			BackgroundTransparency = 1,
-			Text = self:_iconText("close"),
-			TextSize = 16,
+			Text = "",
+			AutoButtonColor = false,
 			ZIndex = 503,
 		}, hdr)
-		self:_regTheme(closeBtn, "TextColor3", "SubText")
-		self:_regFont(closeBtn)
+		local closeIcon = self:_makeIcon("close", {
+			Size = UDim2.fromOffset(14, 14),
+			Position = UDim2.fromScale(0.5, 0.5),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			ZIndex = 504,
+		}, closeBtn)
+		self:_regTheme(closeIcon, "ImageColor3", "SubText")
 		closeBtn.MouseButton1Click:Connect(function()
 			if cfg.OnCancel then pcall(cfg.OnCancel, originalColor) end
 			self:CloseModal()
@@ -1224,12 +1317,17 @@ function MusagetUI.new(opts)
 			Position = UDim2.new(1, -27, 0.5, 0),
 			AnchorPoint = Vector2.new(0, 0.5),
 			BackgroundTransparency = 1,
-			Text = self:_iconText("close"),
-			TextSize = 16,
+			Text = "",
+			AutoButtonColor = false,
 			ZIndex = 503,
 		}, hdr)
-		self:_regTheme(closeBtn, "TextColor3", "SubText")
-		self:_regFont(closeBtn)
+		local closeIcon = self:_makeIcon("close", {
+			Size = UDim2.fromOffset(14, 14),
+			Position = UDim2.fromScale(0.5, 0.5),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			ZIndex = 504,
+		}, closeBtn)
+		self:_regTheme(closeIcon, "ImageColor3", "SubText")
 		closeBtn.MouseButton1Click:Connect(function() self:CloseModal() end)
 
 		local topY = 34
@@ -1425,6 +1523,498 @@ function MusagetUI.new(opts)
 
 	local hkPool = {}
 
+	-- Floating Favorite Hotkey Cards (exact mopsi.lua behavior: accent glow, drag, resize)
+	local fhkGui = make("ScreenGui", {
+		Name = guiName .. "_FloatingHotkeys",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		DisplayOrder = math.max(10, (opts.DisplayOrder or 100) - 2),
+		Enabled = not lib.HideHotkeys,
+	}, parent)
+
+	function lib:_syncFloatingCard(id)
+		local card = self._floatingCards[id]
+		if card and card.refresh then
+			card.refresh()
+		end
+	end
+
+	function lib:_removeFloatingCard(id)
+		local card = self._floatingCards[id]
+		if not card then return end
+		self._floatingCards[id] = nil
+		if card.owner then
+			self:_releaseOwner(card.owner)
+		end
+		if card.btn and card.btn.Parent then
+			pcall(function() card.btn:Destroy() end)
+		end
+	end
+
+	function lib:_addFloatingCard(meta)
+		if not meta or not meta.id or self._floatingCards[meta.id] then return end
+		local kind = meta.kind
+		if kind ~= "Toggle" and kind ~= "Button" and kind ~= "Slider" and kind ~= "Input" and kind ~= "Dropdown" then
+			return
+		end
+		if not fhkGui or not fhkGui.Parent then return end
+
+		local isWide = (kind == "Slider" or kind == "Input" or kind == "Dropdown")
+		local defW = isWide and 156 or 74
+		local defH = isWide and 64 or 74
+		local minW = isWide and 110 or 48
+		local minH = isWide and 50 or 48
+		local maxW = isWide and 280 or 200
+		local maxH = isWide and 150 or 180
+
+		local saved = self.FloatingHotkeys[meta.id]
+		local count = 0
+		for _ in pairs(self._floatingCards) do count = count + 1 end
+		local vp = getViewport()
+
+		local curW = clamp(type(saved) == "table" and tonumber(saved.w) or defW, minW, maxW)
+		local curH = clamp(type(saved) == "table" and tonumber(saved.h) or defH, minH, maxH)
+		local defX = clamp(18 + (count % 4) * 86, 8, math.max(8, vp.X - curW - 8))
+		local defY = clamp(84 + math.floor(count / 4) * 82, 8, math.max(8, vp.Y - curH - 8))
+		local curX = clamp(type(saved) == "table" and tonumber(saved.x) or defX, 4, math.max(4, vp.X - curW - 4))
+		local curY = clamp(type(saved) == "table" and tonumber(saved.y) or defY, 4, math.max(4, vp.Y - curH - 4))
+
+		local owner = self:_newOwner(nil)
+		local card = { owner = owner }
+		self._floatingCards[meta.id] = card
+
+		local okCard, errCard = pcall(self._withOwner, self, owner, nil, function()
+			local btn = make("TextButton", {
+				Name = "FloatingHotkey_" .. meta.id,
+				Size = UDim2.fromOffset(curW, curH),
+				Position = UDim2.fromOffset(curX, curY),
+				BackgroundColor3 = self.Palette.Primary,
+				BackgroundTransparency = 0.14,
+				BorderSizePixel = 0,
+				Text = "",
+				AutoButtonColor = false,
+				ZIndex = 20,
+			}, fhkGui)
+			corner(btn, 10)
+			local st = stroke(btn, self.Palette.Border, 1.5, 0)
+			card.btn = btn
+			card.stroke = st
+
+			local label = make("TextLabel", {
+				BackgroundTransparency = 1,
+				TextWrapped = not isWide,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				TextColor3 = self.Palette.HeaderText,
+				ZIndex = 21,
+			}, btn)
+			self:_regFont(label)
+
+			local dot = nil
+			if kind == "Toggle" then
+				dot = make("Frame", {
+					Name = "StatusDot",
+					Size = UDim2.fromOffset(7, 7),
+					Position = UDim2.new(1, -6, 0, 6),
+					AnchorPoint = Vector2.new(1, 0),
+					BackgroundColor3 = Color3.fromRGB(95, 95, 102),
+					BorderSizePixel = 0,
+					ZIndex = 24,
+				}, btn)
+				corner(dot, 4)
+			end
+
+			local function updateTextSize(w, h)
+				if isWide then
+					label.TextSize = clamp(math.floor(h * 0.175), 10, 14)
+				else
+					label.TextSize = clamp(math.floor(math.min(w, h) * 0.155), 10, 17)
+				end
+			end
+
+			local function saveLayout()
+				self.FloatingHotkeys[meta.id] = {
+					x = btn.Position.X.Offset,
+					y = btn.Position.Y.Offset,
+					w = btn.Size.X.Offset,
+					h = btn.Size.Y.Offset,
+				}
+				if type(self.OnFloatingHotkeyChange) == "function" then
+					local copy = {}
+					for k, v in pairs(self.FloatingHotkeys) do
+						copy[k] = { x = v.x, y = v.y, w = v.w, h = v.h }
+					end
+					pcall(self.OnFloatingHotkeyChange, copy)
+				end
+			end
+
+			local syncSlider = nil
+			local syncDropdown = nil
+			local inputBox = nil
+			local inputFrame = nil
+			local inputStroke = nil
+
+			local function applyVisual()
+				local acc = self.Palette.Accent
+				local baseBg = self.Palette.Primary
+				local idleStroke = lerpColor(self.Palette.Border, Color3.fromRGB(90, 90, 98), 0.35)
+				label.TextColor3 = self.Palette.HeaderText
+				if kind == "Toggle" then
+					local on = meta.getValue and meta.getValue() == true or false
+					if on then
+						st.Color = acc
+						st.Thickness = 2.5
+						btn.BackgroundColor3 = lerpColor(baseBg, acc, 0.24)
+						btn.BackgroundTransparency = 0.08
+						if dot then dot.BackgroundColor3 = acc end
+					else
+						st.Color = idleStroke
+						st.Thickness = 1.5
+						btn.BackgroundColor3 = baseBg
+						btn.BackgroundTransparency = 0.14
+						if dot then dot.BackgroundColor3 = Color3.fromRGB(95, 95, 102) end
+					end
+				elseif kind == "Dropdown" then
+					if syncDropdown then syncDropdown() end
+					local v = meta.getValue and meta.getValue()
+					local hasVal = (v ~= nil and v ~= "")
+					if type(v) == "table" then
+						hasVal = next(v) ~= nil
+					end
+					if hasVal then
+						st.Color = acc
+						st.Thickness = 2
+						btn.BackgroundColor3 = lerpColor(baseBg, acc, 0.2)
+						btn.BackgroundTransparency = 0.08
+					else
+						st.Color = idleStroke
+						st.Thickness = 1.5
+						btn.BackgroundColor3 = baseBg
+						btn.BackgroundTransparency = 0.14
+					end
+				elseif kind == "Slider" then
+					if syncSlider then syncSlider() end
+					st.Color = idleStroke
+					st.Thickness = 1.5
+					btn.BackgroundColor3 = baseBg
+					btn.BackgroundTransparency = 0.14
+				else
+					st.Color = idleStroke
+					st.Thickness = 1.5
+					btn.BackgroundColor3 = baseBg
+					btn.BackgroundTransparency = 0.14
+				end
+				if inputFrame then
+					inputFrame.BackgroundColor3 = self.Palette.Input
+				end
+				if inputStroke then
+					inputStroke.Color = idleStroke
+				end
+				if inputBox then
+					inputBox.TextColor3 = self.Palette.Text
+					inputBox.PlaceholderColor3 = self.Palette.SubText
+				end
+			end
+
+			if not isWide then
+				label.Size = UDim2.new(1, -10, 1, -10)
+				label.Position = UDim2.fromScale(0.5, 0.5)
+				label.AnchorPoint = Vector2.new(0.5, 0.5)
+				label.Text = tostring(meta.title)
+				updateTextSize(curW, curH)
+			elseif kind == "Slider" then
+				label.Size = UDim2.new(1, -14, 0, 18)
+				label.Position = UDim2.fromOffset(7, 5)
+				label.TextXAlignment = Enum.TextXAlignment.Left
+				updateTextSize(curW, curH)
+
+				local minV = tonumber(meta.cfg.Min) or 0
+				local maxV = tonumber(meta.cfg.Max) or 100
+				local step = tonumber(meta.cfg.Step) or 1
+				local suffix = meta.cfg.Suffix and tostring(meta.cfg.Suffix) or ""
+
+				local track = make("Frame", {
+					Size = UDim2.new(1, -24, 0, 6),
+					Position = UDim2.new(0, 10, 1, -20),
+					BackgroundColor3 = self.Palette.Input,
+					BorderSizePixel = 0,
+					ZIndex = 22,
+				}, btn)
+				corner(track, 3)
+
+				local fill = make("Frame", {
+					Size = UDim2.fromScale(0, 1),
+					BackgroundColor3 = self.Palette.Accent,
+					BorderSizePixel = 0,
+					ZIndex = 23,
+				}, track)
+				corner(fill, 3)
+
+				local knob = make("Frame", {
+					Size = UDim2.fromOffset(12, 12),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromScale(0, 0.5),
+					BackgroundColor3 = Color3.fromRGB(245, 245, 248),
+					BorderSizePixel = 0,
+					ZIndex = 24,
+				}, track)
+				corner(knob, 6)
+
+				syncSlider = function()
+					local val = snapStep(tonumber(meta.getValue and meta.getValue()) or minV, minV, maxV, step)
+					local frac = maxV > minV and clamp((val - minV) / (maxV - minV), 0, 1) or 0
+					track.BackgroundColor3 = self.Palette.Input
+					fill.BackgroundColor3 = self.Palette.Accent
+					fill.Size = UDim2.fromScale(frac, 1)
+					knob.Position = UDim2.fromScale(frac, 0.5)
+					label.Text = tostring(meta.title) .. ": " .. formatNumber(val, step) .. suffix
+				end
+
+				local hit = make("TextButton", {
+					Size = UDim2.new(1, 8, 0, 26),
+					Position = UDim2.fromScale(0.5, 0.5),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					BackgroundTransparency = 1,
+					Text = "",
+					AutoButtonColor = false,
+					ZIndex = 25,
+				}, track)
+
+				hit.InputBegan:Connect(function(inp)
+					if not isPointerDown(inp) then return end
+					local lastVal = nil
+					self:_beginDrag(inp, {
+						onMove = function(pos)
+							if not track.Parent then return end
+							local tw = math.max(1, track.AbsoluteSize.X)
+							local frac = clamp((pos.X - track.AbsolutePosition.X) / tw, 0, 1)
+							local nv = snapStep(minV + (maxV - minV) * frac, minV, maxV, step)
+							if nv == lastVal then return end
+							lastVal = nv
+							if meta.setValue then meta.setValue(nv) end
+							syncSlider()
+						end,
+					})
+				end)
+			elseif kind == "Input" then
+				label.Size = UDim2.new(1, -14, 0, 18)
+				label.Position = UDim2.fromOffset(7, 4)
+				label.TextXAlignment = Enum.TextXAlignment.Left
+				label.Text = tostring(meta.title)
+				updateTextSize(curW, curH)
+
+				inputFrame = make("Frame", {
+					Size = UDim2.new(1, -24, 0, 24),
+					Position = UDim2.new(0, 8, 1, -8),
+					AnchorPoint = Vector2.new(0, 1),
+					BackgroundColor3 = self.Palette.Input,
+					BorderSizePixel = 0,
+					ZIndex = 23,
+				}, btn)
+				corner(inputFrame, 5)
+				inputStroke = stroke(inputFrame, self.Palette.Border, 1, 0.25)
+
+				inputBox = make("TextBox", {
+					Size = UDim2.new(1, -10, 1, 0),
+					Position = UDim2.fromOffset(5, 0),
+					BackgroundTransparency = 1,
+					TextSize = 11,
+					TextColor3 = self.Palette.Text,
+					PlaceholderColor3 = self.Palette.SubText,
+					PlaceholderText = tostring(meta.cfg and meta.cfg.Placeholder or "..."),
+					Text = tostring(meta.getValue and meta.getValue() or ""),
+					ClearTextOnFocus = false,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					ZIndex = 24,
+				}, inputFrame)
+				self:_regFont(inputBox)
+
+				inputBox.FocusLost:Connect(function(enter)
+					local txt = inputBox.Text
+					if meta.submitInput then
+						meta.submitInput(txt, enter)
+					elseif meta.setValue then
+						meta.setValue(txt)
+					end
+					if meta.cfg and meta.cfg.ClearOnSubmit then
+						inputBox.Text = ""
+					end
+				end)
+			elseif kind == "Dropdown" then
+				label.Size = UDim2.new(1, -14, 0, 18)
+				label.Position = UDim2.fromOffset(7, 4)
+				label.TextXAlignment = Enum.TextXAlignment.Left
+				label.Text = tostring(meta.title)
+				updateTextSize(curW, curH)
+
+				inputFrame = make("Frame", {
+					Size = UDim2.new(1, -24, 0, 24),
+					Position = UDim2.new(0, 8, 1, -8),
+					AnchorPoint = Vector2.new(0, 1),
+					BackgroundColor3 = self.Palette.Input,
+					BorderSizePixel = 0,
+					ZIndex = 23,
+				}, btn)
+				corner(inputFrame, 5)
+				inputStroke = stroke(inputFrame, self.Palette.Border, 1, 0.25)
+
+				local valLbl = make("TextLabel", {
+					Size = UDim2.new(1, -20, 1, 0),
+					Position = UDim2.fromOffset(6, 0),
+					BackgroundTransparency = 1,
+					TextSize = 11,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					ZIndex = 24,
+				}, inputFrame)
+				self:_regFont(valLbl)
+
+				local arrowImg = self:_makeIcon("chevron_down", {
+					Size = UDim2.fromOffset(12, 12),
+					Position = UDim2.new(1, -5, 0.5, 0),
+					AnchorPoint = Vector2.new(1, 0.5),
+					ImageColor3 = self.Palette.SubText,
+					ZIndex = 24,
+				}, inputFrame)
+
+				syncDropdown = function()
+					local v = meta.getValue and meta.getValue()
+					local txt = nil
+					if meta.cfg and meta.cfg.Multi and type(v) == "table" then
+						local list = {}
+						for _, opt in ipairs(meta.cfg.Options or {}) do
+							if v[opt] then table.insert(list, tostring(opt)) end
+						end
+						txt = #list > 0 and table.concat(list, ", ") or nil
+					elseif v ~= nil and tostring(v) ~= "" then
+						txt = tostring(v)
+					end
+					if txt then
+						valLbl.Text = txt
+						valLbl.TextColor3 = self.Palette.Text
+					else
+						valLbl.Text = "Выбрать..."
+						valLbl.TextColor3 = self.Palette.SubText
+					end
+					arrowImg.ImageColor3 = self.Palette.SubText
+				end
+			end
+
+			-- Bottom-right resize grip (2 diagonal bars, single global drag engine)
+			local resizeGrip = make("TextButton", {
+				Name = "ResizeHandle",
+				Size = UDim2.fromOffset(20, 20),
+				Position = UDim2.fromScale(1, 1),
+				AnchorPoint = Vector2.new(1, 1),
+				BackgroundTransparency = 1,
+				Text = "",
+				AutoButtonColor = false,
+				ZIndex = 28,
+			}, btn)
+			for i = 1, 2 do
+				local bar = make("Frame", {
+					Size = UDim2.fromOffset(i == 1 and 10 or 5, 1.5),
+					Position = UDim2.new(1, i == 1 and -6 or -4, 1, i == 1 and -6 or -4),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Rotation = -45,
+					BackgroundColor3 = self.Palette.Accent,
+					BorderSizePixel = 0,
+					ZIndex = 29,
+				}, resizeGrip)
+				self:_regTheme(bar, "BackgroundColor3", "Accent")
+			end
+
+			resizeGrip.InputBegan:Connect(function(inp)
+				if not isPointerDown(inp) then return end
+				local startW = btn.Size.X.Offset
+				local startH = btn.Size.Y.Offset
+				local vps = getViewport()
+				self:_beginDrag(inp, {
+					onMove = function(pos, startMouse)
+						if not btn.Parent then return end
+						local d = pos - startMouse
+						local limW = math.max(minW, vps.X - btn.Position.X.Offset - 4)
+						local limH = math.max(minH, vps.Y - btn.Position.Y.Offset - 4)
+						local nw = clamp(math.floor(startW + d.X), minW, math.min(maxW, limW))
+						local nh = clamp(math.floor(startH + d.Y), minH, math.min(maxH, limH))
+						btn.Size = UDim2.fromOffset(nw, nh)
+						updateTextSize(nw, nh)
+					end,
+					onEnd = saveLayout,
+				})
+			end)
+
+			-- Drag card (>10px) or short tap to trigger
+			btn.InputBegan:Connect(function(inp)
+				if not isPointerDown(inp) then return end
+				local startPos = Vector2.new(btn.Position.X.Offset, btn.Position.Y.Offset)
+				local moved = 0
+				local vps = getViewport()
+				self:_beginDrag(inp, {
+					onMove = function(pos, startMouse)
+						if not btn.Parent then return end
+						local d = pos - startMouse
+						if d.Magnitude > moved then moved = d.Magnitude end
+						if moved > 10 then
+							local nx = clamp(round(startPos.X + d.X), 4, math.max(4, vps.X - btn.Size.X.Offset - 4))
+							local ny = clamp(round(startPos.Y + d.Y), 4, math.max(4, vps.Y - btn.Size.Y.Offset - 4))
+							btn.Position = UDim2.fromOffset(nx, ny)
+						end
+					end,
+					onEnd = function()
+						if moved > 10 then
+							saveLayout()
+							return
+						end
+						if kind == "Toggle" and meta.toggle then
+							meta.toggle()
+							applyVisual()
+						elseif kind == "Button" and meta.trigger then
+							local acc = self.Palette.Accent
+							st.Color = acc
+							st.Thickness = 2.5
+							btn.BackgroundColor3 = lerpColor(self.Palette.Primary, acc, 0.28)
+							btn.BackgroundTransparency = 0.04
+							task.delay(0.12, function()
+								if btn and btn.Parent then applyVisual() end
+							end)
+							meta.trigger()
+						elseif kind == "Dropdown" then
+							self:_openDropdownPicker({
+								Title = meta.title,
+								Options = meta.cfg.Options or {},
+								Multi = meta.cfg.Multi == true,
+								Selected = meta.getValue and meta.getValue() or nil,
+								Searchable = meta.cfg.Searchable,
+								SearchPlaceholder = meta.cfg.SearchPlaceholder,
+								OnSelect = function(picked)
+									if meta.setValue then meta.setValue(picked) end
+									applyVisual()
+								end,
+							})
+						end
+					end,
+				})
+			end)
+
+			card.refresh = function()
+				if btn and btn.Parent then
+					if inputBox and not inputBox:IsFocused() and meta.getValue then
+						inputBox.Text = tostring(meta.getValue() or "")
+					end
+					applyVisual()
+				end
+			end
+
+			applyVisual()
+			self:_regThemeCb(btn, applyVisual)
+		end)
+
+		if not okCard then
+			self:_removeFloatingCard(meta.id)
+			warn("[MusagetUI] FloatingHotkey error: " .. tostring(errCard))
+		end
+	end
+
 	function lib:_refreshHotkeysOverlay()
 		if self.HideHotkeys then
 			hkGui.Enabled = false
@@ -1464,6 +2054,7 @@ function MusagetUI.new(opts)
 
 	function lib:SetHideHotkeys(flag)
 		self.HideHotkeys = flag == true
+		if fhkGui then fhkGui.Enabled = not self.HideHotkeys end
 		self:_refreshHotkeysOverlay()
 	end
 
@@ -1532,10 +2123,12 @@ function MusagetUI.new(opts)
 				if self.Favorites[i] == id then table.remove(self.Favorites, i); break end
 			end
 			self:_removeFavoriteMirror(id)
+			self:_removeFloatingCard(id)
 		else
 			self.FavoriteSet[id] = true
 			table.insert(self.Favorites, id)
 			self:_addFavoriteMirror(meta)
+			self:_addFloatingCard(meta)
 		end
 		if meta.refreshStar then pcall(meta.refreshStar) end
 		if self._favSection then self._favSection._dirty = true end
@@ -1601,6 +2194,7 @@ function MusagetUI.new(opts)
 				end
 			end
 			self:_removeFavoriteMirror(id)
+			self:_removeFloatingCard(id)
 			if self._favSection then self._favSection._dirty = true end
 			if self._favTab then self._favTab:markLayoutDirty() end
 		end
@@ -1763,28 +2357,36 @@ function MusagetUI.new(opts)
 			Position = UDim2.new(1, -31, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
 			BorderSizePixel = 0,
-			Text = self:_iconText("minus"),
-			TextSize = 14,
+			Text = "",
 			AutoButtonColor = false,
 			ZIndex = 12,
 		}, header)
 		self:_regTheme(minBtn, "BackgroundColor3", "Secondary")
-		self:_regTheme(minBtn, "TextColor3", "HeaderText")
-		self:_regFont(minBtn)
+		local minIcon = self:_makeIcon("minus", {
+			Size = UDim2.fromOffset(13, 13),
+			Position = UDim2.fromScale(0.5, 0.5),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			ZIndex = 13,
+		}, minBtn)
+		self:_regTheme(minIcon, "ImageColor3", "HeaderText")
 
 		local closeBtn = make("TextButton", {
 			Size = UDim2.fromOffset(24, 24),
 			Position = UDim2.new(1, -5, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
 			BorderSizePixel = 0,
-			Text = self:_iconText("close"),
-			TextSize = 14,
+			Text = "",
 			AutoButtonColor = false,
 			ZIndex = 12,
 		}, header)
 		self:_regTheme(closeBtn, "BackgroundColor3", "Secondary")
-		self:_regTheme(closeBtn, "TextColor3", "Err")
-		self:_regFont(closeBtn)
+		local closeIcon = self:_makeIcon("close", {
+			Size = UDim2.fromOffset(13, 13),
+			Position = UDim2.fromScale(0.5, 0.5),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			ZIndex = 13,
+		}, closeBtn)
+		self:_regTheme(closeIcon, "ImageColor3", "Err")
 
 		local dragHandle = make("TextButton", {
 			Size = UDim2.new(1, -68, 1, 0),
@@ -1893,7 +2495,8 @@ function MusagetUI.new(opts)
 			-- Also relayout horizontal tabs cleanly
 			local x = 6
 			for _, t in ipairs(self.Tabs) do
-				local btw = measureTextW(t._label, 12, lib.Font) + 20
+				local textW = measureTextW(t._label, 12, lib.Font)
+				local btw = t._icon and (18 + textW + 18) or (textW + 20)
 				t._btn.Position = UDim2.fromOffset(x, 3)
 				t._btn.Size = UDim2.fromOffset(btw, TABBAR_H - 6)
 				x = x + btw + 4
@@ -1919,7 +2522,12 @@ function MusagetUI.new(opts)
 			for _, t in ipairs(self.Tabs) do
 				local active = (t == self.ActiveTab)
 				t._btn.BackgroundColor3 = active and lib.Palette.Primary or lib.Palette.Secondary
-				t._btn.TextColor3 = active and lib.Palette.HeaderText or lib.Palette.SubText
+				if t._textLbl then
+					t._textLbl.TextColor3 = active and lib.Palette.HeaderText or lib.Palette.SubText
+				end
+				if t._icon then
+					t._icon.ImageColor3 = active and lib.Palette.Accent or lib.Palette.SubText
+				end
 				t._indicator.Visible = active
 				t._indicator.BackgroundColor3 = lib.Palette.Accent
 			end
@@ -1931,7 +2539,7 @@ function MusagetUI.new(opts)
 			tabLine.Visible = not self.Collapsed
 			bodyArea.Visible = not self.Collapsed
 			resizeHandle.Visible = not self.Collapsed
-			minBtn.Text = lib:_iconText(self.Collapsed and "plus" or "minus")
+			lib:_setIcon(minIcon, self.Collapsed and "restore" or "minus")
 			root.Size = UDim2.fromOffset(self._curW, self.Collapsed and HEADER_H or self._curH)
 		end
 
@@ -2064,18 +2672,34 @@ function MusagetUI.new(opts)
 		function win:AddTab(tcfg)
 			tcfg = type(tcfg) == "string" and { Title = tcfg } or (tcfg or {})
 			local tTitle = tostring(tcfg.Title or "Tab")
-			local iconStr = tcfg.Icon and lib:_iconText(tcfg.Icon) or ""
-			local label = iconStr ~= "" and (iconStr .. " " .. tTitle) or tTitle
 
 			local tIdx = #self.Tabs + 1
+			local hasIcon = tcfg.Icon and lib:_getIcon(tcfg.Icon) ~= nil
 			local tabBtn = make("TextButton", {
 				Name = "Tab_" .. tTitle,
 				BorderSizePixel = 0,
-				Text = label,
-				TextSize = 12,
+				Text = "",
 				AutoButtonColor = false,
 			}, tabBar)
-			lib:_regFont(tabBtn)
+
+			local tabIcon = nil
+			if hasIcon then
+				tabIcon = lib:_makeIcon(tcfg.Icon, {
+					Size = UDim2.fromOffset(14, 14),
+					Position = UDim2.new(0, 8, 0.5, 0),
+					AnchorPoint = Vector2.new(0, 0.5),
+				}, tabBtn)
+			end
+
+			local tabTextLbl = make("TextLabel", {
+				Size = UDim2.new(1, hasIcon and -32 or -16, 1, 0),
+				Position = UDim2.fromOffset(hasIcon and 26 or 8, 0),
+				BackgroundTransparency = 1,
+				Text = tTitle,
+				TextSize = 12,
+				TextXAlignment = Enum.TextXAlignment.Left,
+			}, tabBtn)
+			lib:_regFont(tabTextLbl)
 
 			local indicator = make("Frame", {
 				Size = UDim2.new(1, -6, 0, 2),
@@ -2101,7 +2725,9 @@ function MusagetUI.new(opts)
 				Title = tTitle,
 				Sections = {},
 				_btn = tabBtn,
-				_label = label,
+				_icon = tabIcon,
+				_textLbl = tabTextLbl,
+				_label = tTitle,
 				_indicator = indicator,
 				_scroll = scroll,
 				_materialized = (tcfg.Lazy == false) or (tIdx == 1),
@@ -2385,15 +3011,12 @@ function MusagetUI.new(opts)
 				lib:_regTheme(secLbl, "TextColor3", "Accent")
 				lib:_regFont(secLbl)
 
-				local secArrow = make("TextLabel", {
-					Size = UDim2.fromOffset(18, SEC_HDR_H),
-					Position = UDim2.new(1, -22, 0, 0),
-					BackgroundTransparency = 1,
-					Text = lib:_iconText("chevron_down"),
-					TextSize = 12,
+				local secArrow = lib:_makeIcon("chevron_down", {
+					Size = UDim2.fromOffset(14, 14),
+					Position = UDim2.new(1, -7, 0.5, 0),
+					AnchorPoint = Vector2.new(1, 0.5),
 				}, headerBtn)
-				lib:_regTheme(secArrow, "TextColor3", "SubText")
-				lib:_regFont(secArrow)
+				lib:_regTheme(secArrow, "ImageColor3", "SubText")
 
 				local secDiv = make("Frame", {
 					Size = UDim2.new(1, -14, 0, 1),
@@ -2427,14 +3050,14 @@ function MusagetUI.new(opts)
 					if not self._open then
 						content.Visible = false
 						secDiv.Visible = false
-						secArrow.Text = lib:_iconText("chevron_right")
+						lib:_setIcon(secArrow, "chevron_right")
 						self._totalH = SEC_HDR_H
 						secFrame.Size = UDim2.fromOffset(colW, self._totalH)
 						return
 					end
 					content.Visible = true
 					secDiv.Visible = true
-					secArrow.Text = lib:_iconText("chevron_down")
+					lib:_setIcon(secArrow, "chevron_down")
 					local y = 6
 					local items = self._items
 					for i = 1, #items do
@@ -2492,15 +3115,20 @@ function MusagetUI.new(opts)
 						Position = UDim2.new(1, -(rightOff or 4), 0.5, 0),
 						AnchorPoint = Vector2.new(1, 0.5),
 						BackgroundTransparency = 1,
-						TextSize = 12,
+						Text = "",
 						AutoButtonColor = false,
 						ZIndex = 4,
 					}, parentRow)
-					lib:_regFont(s)
+					local ic = lib:_makeIcon("star", {
+						Size = UDim2.fromOffset(13, 13),
+						Position = UDim2.fromScale(0.5, 0.5),
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						ZIndex = 5,
+					}, s)
 					local function refresh()
 						local fav = lib:IsFavorite(id)
-						s.Text = fav and lib:_iconText("star") or lib:_iconText("star_off")
-						s.TextColor3 = fav and lib.Palette.Accent or lib.Palette.SubText
+						ic.ImageColor3 = fav and lib.Palette.Accent or lib.Palette.SubText
+						ic.ImageTransparency = fav and 0 or 0.45
 					end
 					refresh()
 					lib:_regThemeCb(s, refresh)
@@ -2516,8 +3144,11 @@ function MusagetUI.new(opts)
 					else
 						for k, v in pairs(meta) do lib.FeatureRegistry[id][k] = v end
 					end
-					if lib.FavoriteSet[id] and lib._favSection then
-						lib:_addFavoriteMirror(lib.FeatureRegistry[id])
+					if lib.FavoriteSet[id] then
+						if lib._favSection then
+							lib:_addFavoriteMirror(lib.FeatureRegistry[id])
+						end
+						lib:_addFloatingCard(lib.FeatureRegistry[id])
 					end
 				end
 
@@ -2558,13 +3189,12 @@ function MusagetUI.new(opts)
 							lib:_regTheme(dLbl, "TextColor3", "SubText")
 							lib:_regFont(dLbl)
 						end
-						local arr = make("TextLabel", {
-							Size = UDim2.fromOffset(14, 18), Position = UDim2.new(1, -5, 0.5, 0),
-							AnchorPoint = Vector2.new(1, 0.5), BackgroundTransparency = 1,
-							Text = lib:_iconText("chevron_right"), TextSize = 13,
+						local arr = lib:_makeIcon("chevron_right", {
+							Size = UDim2.fromOffset(13, 13),
+							Position = UDim2.new(1, -6, 0.5, 0),
+							AnchorPoint = Vector2.new(1, 0.5),
 						}, row)
-						lib:_regTheme(arr, "TextColor3", "SubText")
-						lib:_regFont(arr)
+						lib:_regTheme(arr, "ImageColor3", "SubText")
 
 						local rStar = attachStar(row, id, allowFav, 20)
 						if id and lib.FeatureRegistry[id] then lib.FeatureRegistry[id].refreshStar = rStar end
@@ -2633,6 +3263,7 @@ function MusagetUI.new(opts)
 							if id and lib._favControls[id] and lib._favControls[id]._syncVisual then
 								lib._favControls[id]._syncVisual(state)
 							end
+							if id then lib:_syncFloatingCard(id) end
 							if id and lib.Hotkeys[id] then
 								lib:_refreshHotkeysOverlay()
 							end
@@ -2708,6 +3339,7 @@ function MusagetUI.new(opts)
 							if id and lib._favControls[id] and lib._favControls[id]._syncVisual then
 								lib._favControls[id]._syncVisual(val)
 							end
+							if id then lib:_syncFloatingCard(id) end
 							if not silent and type(ecfg.Callback) == "function" then
 								pcall(ecfg.Callback, val)
 							end
@@ -2821,13 +3453,6 @@ function MusagetUI.new(opts)
 						return {
 							Frame = row, _rec = rec,
 							SetValue = function(_, nv, silent) setVal(nv, silent) end,
-							_syncVisual = function(nv)
-								local snapped = snapStep(tonumber(nv) or minV, minV, maxV, step)
-								val = snapped
-								local frac = maxV > minV and clamp((val - minV) / (maxV - minV), 0, 1) or 0
-								fill.Size = UDim2.fromScale(frac, 1)
-								vLbl.Text = formatNumber(val, step) .. suffix
-							end,
 							Destroy = function() row:Destroy() end,
 						}
 
@@ -2938,6 +3563,7 @@ function MusagetUI.new(opts)
 							if id and lib._favControls[id] and lib._favControls[id]._syncVisual then
 								lib._favControls[id]._syncVisual(val)
 							end
+							if id then lib:_syncFloatingCard(id) end
 							if not silent and type(ecfg.Callback) == "function" then
 								pcall(ecfg.Callback, val)
 							end
@@ -2969,7 +3595,7 @@ function MusagetUI.new(opts)
 					elseif kind == "Input" then
 						local row = makeFlatRow("Frame")
 						local tLbl = make("TextLabel", {
-							Size = UDim2.new(1, -14, 0, 14), Position = UDim2.fromOffset(7, 2),
+							Size = UDim2.new(1, allowFav and -34 or -14, 0, 14), Position = UDim2.fromOffset(7, 2),
 							BackgroundTransparency = 1, Text = eTitle, TextSize = 11,
 							TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
 						}, row)
@@ -2989,6 +3615,9 @@ function MusagetUI.new(opts)
 						lib:_regTheme(tb, "PlaceholderColor3", "SubText")
 						lib:_regFont(tb)
 
+						local rStar = attachStar(row, id, allowFav, 4)
+						if id and lib.FeatureRegistry[id] then lib.FeatureRegistry[id].refreshStar = rStar end
+
 						if type(ecfg.OnChanged) == "function" then
 							tb:GetPropertyChangedSignal("Text"):Connect(function() pcall(ecfg.OnChanged, tb.Text) end)
 						end
@@ -3000,6 +3629,7 @@ function MusagetUI.new(opts)
 								tb.Text = txt
 							end
 							if proxy then proxy.Value = txt end
+							if id then lib:_syncFloatingCard(id) end
 							if type(ecfg.Callback) == "function" then pcall(ecfg.Callback, txt, enter) end
 							if ecfg.ClearOnSubmit then tb.Text = "" end
 						end)
@@ -3007,7 +3637,11 @@ function MusagetUI.new(opts)
 						local rec = pushItem(row, 42)
 						return {
 							Frame = row, _rec = rec,
-							SetValue = function(_, v) tb.Text = tostring(v or ""); if proxy then proxy.Value = tb.Text end end,
+							SetValue = function(_, v)
+								tb.Text = tostring(v or "")
+								if proxy then proxy.Value = tb.Text end
+								if id then lib:_syncFloatingCard(id) end
+							end,
 							Destroy = function() row:Destroy() end,
 						}
 
@@ -3024,12 +3658,12 @@ function MusagetUI.new(opts)
 						}, hdrBtn)
 						lib:_regTheme(hLbl, "TextColor3", "Text")
 						lib:_regFont(hLbl)
-						local iconLbl = make("TextLabel", {
-							Size = UDim2.fromOffset(18, 24), Position = UDim2.new(1, -20, 0, 0),
-							BackgroundTransparency = 1, Text = lib:_iconText(isOpen and "minus" or "plus"), TextSize = 12,
+						local iconImg = lib:_makeIcon(isOpen and "chevron_down" or "chevron_right", {
+							Size = UDim2.fromOffset(13, 13),
+							Position = UDim2.new(1, -6, 0.5, 0),
+							AnchorPoint = Vector2.new(1, 0.5),
 						}, hdrBtn)
-						lib:_regTheme(iconLbl, "TextColor3", "SubText")
-						lib:_regFont(iconLbl)
+						lib:_regTheme(iconImg, "ImageColor3", "SubText")
 
 						local bodyText = (proxy and proxy.Content) or tostring(ecfg.Content or "")
 						if type(ecfg.Items) == "table" and bodyText == "" then
@@ -3054,7 +3688,7 @@ function MusagetUI.new(opts)
 						hdrBtn.MouseButton1Click:Connect(function()
 							isOpen = not isOpen
 							cLbl.Visible = isOpen
-							iconLbl.Text = lib:_iconText(isOpen and "minus" or "plus")
+							lib:_setIcon(iconImg, isOpen and "chevron_down" or "chevron_right")
 							sec._dirty = true
 							tab:markLayoutDirty()
 						end)
@@ -3069,7 +3703,7 @@ function MusagetUI.new(opts)
 							SetOpen = function(_, flag)
 								isOpen = flag == true
 								cLbl.Visible = isOpen
-								iconLbl.Text = lib:_iconText(isOpen and "minus" or "plus")
+								lib:_setIcon(iconImg, isOpen and "chevron_down" or "chevron_right")
 								sec._dirty = true
 								tab:markLayoutDirty()
 							end,
@@ -3425,6 +4059,14 @@ function MusagetUI.new(opts)
 							id = id, kind = kind, title = tostring(ecfg.Title or ecfg.Name or kind), cfg = ecfg,
 							getValue = function() return proxy.Value end,
 							setValue = function(v) proxy:SetValue(v, false) end,
+							submitInput = kind == "Input" and function(txt, enter)
+								if ecfg.Numeric then
+									local n = tonumber(txt)
+									txt = n and tostring(n) or ""
+								end
+								proxy:SetValue(txt)
+								if type(ecfg.Callback) == "function" then pcall(ecfg.Callback, txt, enter) end
+							end or nil,
 							toggle = kind == "Toggle" and function() proxy:SetValue(not proxy.Value, false) end or nil,
 							trigger = kind == "Button" and function() if type(ecfg.Callback) == "function" then pcall(ecfg.Callback) end end or nil,
 						})
@@ -3501,9 +4143,11 @@ function MusagetUI.new(opts)
 		table.clear(self.FeatureRegistry)
 		table.clear(self.FeatureOrder)
 		table.clear(self._favControls)
+		table.clear(self._floatingCards)
 		table.clear(self.Favorites)
 		table.clear(self.FavoriteSet)
 		table.clear(self.Hotkeys)
+		table.clear(self.FloatingHotkeys)
 		if self._window and self._window.Tabs then
 			for _, t in ipairs(self._window.Tabs) do
 				table.clear(t._themeRegs)
@@ -3516,6 +4160,7 @@ function MusagetUI.new(opts)
 		if self._guiName and instRegistry[self._guiName] == self then
 			instRegistry[self._guiName] = nil
 		end
+		if fhkGui then pcall(function() fhkGui:Destroy() end) end
 		if hkGui then pcall(function() hkGui:Destroy() end) end
 		if screenGui then pcall(function() screenGui:Destroy() end) end
 	end

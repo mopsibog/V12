@@ -86,7 +86,7 @@ local HomeTab = win:AddTab({ Title = "Главная", Icon = "home", IsFavorite
 local FavSec = HomeTab:AddSection("Избранное")
 FavSec:AddParagraph({
 	Title = "Подсказка",
-	Content = "Нажмите ☆ на любой функции, чтобы добавить её сюда. ПКМ по кнопке или переключателю — назначить хоткей.",
+	Content = "Нажмите на иконку звезды у любой функции, чтобы добавить её сюда и создать плавающую кнопку на экране (перетаскивание, растягивание за угол, подсветка акцентом). ПКМ — клавиша-хоткей.",
 })
 
 local InfoSec = HomeTab:AddSection("Статус")
@@ -113,11 +113,11 @@ LogSec:AddCollapsible({
 	Title = "Changelog v12",
 	DefaultOpen = true,
 	Items = {
-		"• Новый интерфейс Musaget Ui без анимаций",
-		"• 3 цвета (Primary / Secondary / Accent) + прозрачность",
-		"• Горизонтальные разделы и сетка 1 / 3 колонки",
-		"• Ленивая загрузка вкладок и счётчик функций",
-		"• Диалоговое окно колор-пикера (HUE + яркость)",
+		"- Новый интерфейс Musaget Ui без анимаций",
+		"- 3 цвета (Primary / Secondary / Accent) + прозрачность",
+		"- Горизонтальные разделы и сетка 1 / 2 / 3 колонки",
+		"- Ленивая загрузка вкладок и счётчик функций",
+		"- Диалоговое окно колор-пикера (HSV)",
 	},
 })
 LogSec:AddCollapsible({
@@ -340,7 +340,7 @@ LookSec:AddSlider({
 })
 
 LookSec:AddToggle({
-	Title = "Скрыть оверлей хоткеев",
+	Title = "Скрыть плавающие хоткеи",
 	Default = false,
 	Favorite = false,
 	Callback = function(v)
