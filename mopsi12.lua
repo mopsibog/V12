@@ -510,6 +510,52 @@ local function captureOrigAnims(char)
 	end
 end
 
+local function applyOrigAnims(animate, oa)
+	if not animate or not oa or next(oa) == nil then return end
+	local function put(folderName, childName, val)
+		if type(val) ~= "string" then return end
+		local folder = animate:FindFirstChild(folderName)
+		local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
+		if obj and obj:IsA("Animation") then obj.AnimationId = val end
+	end
+	local function putList(folderName, map)
+		if type(map) ~= "table" then return end
+		local folder = animate:FindFirstChild(folderName)
+		if not folder then return end
+		for name, aid in pairs(map) do
+			local obj = folder:FindFirstChild(name)
+			if obj and obj:IsA("Animation") then obj.AnimationId = aid end
+		end
+	end
+	put("idle", "Animation1", oa.idle1)
+	put("idle", "Animation2", oa.idle2)
+	local idleFolder = animate:FindFirstChild("idle")
+	if idleFolder then
+		local a1 = idleFolder:FindFirstChild("Animation1")
+		local w1 = a1 and a1:FindFirstChild("Weight")
+		if w1 and oa.idle1Weight ~= nil then w1.Value = oa.idle1Weight end
+		local a2 = idleFolder:FindFirstChild("Animation2")
+		local w2 = a2 and a2:FindFirstChild("Weight")
+		if w2 and oa.idle2Weight ~= nil then w2.Value = oa.idle2Weight end
+	end
+	put("pose", nil, oa.pose)
+	put("walk", nil, oa.walk)
+	put("run", nil, oa.run)
+	put("jump", nil, oa.jump)
+	put("climb", nil, oa.climb)
+	put("fall", nil, oa.fall)
+	put("swim", nil, oa.swim)
+	put("swimidle", nil, oa.swimidle)
+	put("wave", nil, oa.wave)
+	put("laugh", nil, oa.laugh)
+	put("cheer", nil, oa.cheer)
+	put("point", nil, oa.point)
+	put("sit", nil, oa.sit)
+	putList("dance", oa.dance)
+	putList("dance2", oa.dance2)
+	putList("dance3", oa.dance3)
+end
+
 local function captureOriginals()
 	local hum = Hub.Cache.Humanoid
 	local cam = workspace.CurrentCamera
@@ -1189,48 +1235,7 @@ function Hub:Unload()
 			end)
 		end
 		if animate and oa and next(oa) ~= nil then
-			local function put(folderName, childName, val)
-				if type(val) ~= "string" then return end
-				local folder = animate:FindFirstChild(folderName)
-				local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
-				if obj and obj:IsA("Animation") then obj.AnimationId = val end
-			end
-			local function putList(folderName, map)
-				if type(map) ~= "table" then return end
-				local folder = animate:FindFirstChild(folderName)
-				if not folder then return end
-				for name, aid in pairs(map) do
-					local obj = folder:FindFirstChild(name)
-					if obj and obj:IsA("Animation") then obj.AnimationId = aid end
-				end
-			end
-			put("idle", "Animation1", oa.idle1)
-			put("idle", "Animation2", oa.idle2)
-			local idleFolder = animate:FindFirstChild("idle")
-			if idleFolder then
-				local a1 = idleFolder:FindFirstChild("Animation1")
-				local w1 = a1 and a1:FindFirstChild("Weight")
-				if w1 and oa.idle1Weight ~= nil then w1.Value = oa.idle1Weight end
-				local a2 = idleFolder:FindFirstChild("Animation2")
-				local w2 = a2 and a2:FindFirstChild("Weight")
-				if w2 and oa.idle2Weight ~= nil then w2.Value = oa.idle2Weight end
-			end
-			put("pose", nil, oa.pose)
-			put("walk", nil, oa.walk)
-			put("run", nil, oa.run)
-			put("jump", nil, oa.jump)
-			put("climb", nil, oa.climb)
-			put("fall", nil, oa.fall)
-			put("swim", nil, oa.swim)
-			put("swimidle", nil, oa.swimidle)
-			put("wave", nil, oa.wave)
-			put("laugh", nil, oa.laugh)
-			put("cheer", nil, oa.cheer)
-			put("point", nil, oa.point)
-			put("sit", nil, oa.sit)
-			putList("dance", oa.dance)
-			putList("dance2", oa.dance2)
-			putList("dance3", oa.dance3)
+			applyOrigAnims(animate, oa)
 		end
 		if animate then
 			local savedWS = hum and hum.WalkSpeed or nil
@@ -1544,8 +1549,8 @@ InfoSec:AddCollapsible({
 	DefaultOpen = false,
 	Items = isRu() and {
 		"- Новая база ядра с 0 активных RunService-циклов в простое",
-		"- Новый интерфейс Musaget Ui v1.5 без анимаций и лагов",
-		"- 3 настраиваемых цвета (Primary / Secondary / Accent) через HSV-пикер",
+		"- Новый интерфейс Musaget Ui v1.6 без анимаций и лагов",
+		"- 4 настраиваемых цвета (Primary / Secondary / Accent / Text) через HSV-пикер",
 		"- Сетка разделов 1 / 2 / 3 колонки и плавный ресайз",
 		"- Плавающие перетаскиваемые хоткеи избранного с подсветкой акцентом",
 		"- Иконки rbxassetid вместо эмодзи и юникода",
@@ -1553,8 +1558,8 @@ InfoSec:AddCollapsible({
 		"- Чистая выгрузка с полным удалением всех соединений",
 	} or {
 		"- Fresh core with 0 active RunService connections at idle",
-		"- New Musaget Ui v1.5 with zero animations and minimal overhead",
-		"- 3 customizable colors (Primary / Secondary / Accent) via HSV picker",
+		"- New Musaget Ui v1.6 with zero animations and minimal overhead",
+		"- 4 customizable colors (Primary / Secondary / Accent / Text) via HSV picker",
 		"- Adaptive 1 / 2 / 3 column layout and zero-jank resize",
 		"- Floating draggable/resizable favorite hotkey cards with accent glow",
 		"- Native rbxassetid icons instead of emoji/unicode",
@@ -5874,41 +5879,7 @@ do
 	local function restoreOriginalAnims()
 		local _, _, animate = getCharAnimRefs()
 		if not animate then return end
-		local oa = Hub.Cache.OrigAnims or {}
-		local function put(folderName, childName, val)
-			if type(val) ~= "string" then return end
-			local folder = animate:FindFirstChild(folderName)
-			local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
-			if obj and obj:IsA("Animation") then obj.AnimationId = val end
-		end
-		local function putList(folderName, map)
-			if type(map) ~= "table" then return end
-			local folder = animate:FindFirstChild(folderName)
-			if not folder then return end
-			for name, aid in pairs(map) do
-				local obj = folder:FindFirstChild(name)
-				if obj and obj:IsA("Animation") then obj.AnimationId = aid end
-			end
-		end
-		put("idle", "Animation1", oa.idle1)
-		put("idle", "Animation2", oa.idle2)
-		setIdleWeights(animate, oa.idle1Weight or 9, oa.idle2Weight or 1)
-		put("pose", nil, oa.pose)
-		put("walk", nil, oa.walk)
-		put("run", nil, oa.run)
-		put("jump", nil, oa.jump)
-		put("climb", nil, oa.climb)
-		put("fall", nil, oa.fall)
-		put("swim", nil, oa.swim)
-		put("swimidle", nil, oa.swimidle)
-		put("wave", nil, oa.wave)
-		put("laugh", nil, oa.laugh)
-		put("cheer", nil, oa.cheer)
-		put("point", nil, oa.point)
-		put("sit", nil, oa.sit)
-		putList("dance", oa.dance)
-		putList("dance2", oa.dance2)
-		putList("dance3", oa.dance3)
+		applyOrigAnims(animate, Hub.Cache.OrigAnims)
 		refreshAnimate(1)
 	end
 
@@ -6383,13 +6354,11 @@ do
 								stopPoseJob()
 								return
 							end
-							local _, hum = getCharAnimRefs()
-							if hum and hum.Sit then
-								hum.Sit = false
-							end
 							local tr = activeEmoteTrack
 							if not tr then return end
 							if phase == 0 then
+								local _, hum = getCharAnimRefs()
+								if hum and hum.Sit then hum.Sit = false end
 								if tr.Length and tr.Length > 0 then
 									if p.spd == 0 then
 										phase = 1
@@ -6420,6 +6389,8 @@ do
 								local now = os.clock()
 								if now - lastGuard >= 0.25 then
 									lastGuard = now
+									local _, hum = getCharAnimRefs()
+									if hum and hum.Sit then hum.Sit = false end
 									if tr.IsPlaying == false then
 										seekTrack(tr, p.pct, p.spd)
 									end
@@ -7985,6 +7956,14 @@ do
 		if now - mm2.farm.containerCheck < 1 then return nil end
 		mm2.farm.containerCheck = now
 		local names = { "CoinContainer", "CandyContainer", "ItemContainer", "CandyBagContainer" }
+		-- Fast path: check active map first (zero Workspace scan)
+		local map = mm2.findMap()
+		if map then
+			for i = 1, #names do
+				local c = map:FindFirstChild(names[i])
+				if c then mm2.farm.container = c; return c end
+			end
+		end
 		for i = 1, #names do
 			local direct = workspace:FindFirstChild(names[i])
 			if direct then mm2.farm.container = direct; return direct end
@@ -7999,6 +7978,9 @@ do
 				end
 			end
 		end
+		-- Expensive fallback throttled to every 4 seconds
+		if now - (mm2.farm.lastDeepCheck or 0) < 4 then return nil end
+		mm2.farm.lastDeepCheck = now
 		local desc = workspace:GetDescendants()
 		for i = 1, #desc do
 			local obj = desc[i]
@@ -8541,8 +8523,8 @@ do
 		mm2.wsConn = workspace.DescendantAdded:Connect(function(obj)
 			if Hub.Unloaded then return end
 			local n = obj.Name
-			local low = n:lower()
-			if (n == "GunDrop" or n == "DroppedGun" or low:find("gundrop", 1, true)) and not Players:GetPlayerFromCharacter(obj.Parent) then
+			if n ~= "GunDrop" and n ~= "DroppedGun" and not n:lower():find("gundrop", 1, true) then return end
+			if not Players:GetPlayerFromCharacter(obj.Parent) then
 				if Settings.MM2_GunESP then
 					mm2.lastGunEspTick = 0
 					task.defer(mm2.updateGunEsp)
@@ -9885,6 +9867,8 @@ do
 			plat.Parent = workspace
 			fvPlatform = plat
 			fvFeat.active = true
+			local cachedFlood, cachedWater = nil, nil
+			local lastLookup = -1
 			fvJob = Scheduler:bind("RenderStepped", "anti_flood_void_v2", function()
 				if Hub.Unloaded or not Settings.AntiFloodVoidV2 or not plat.Parent then
 					stopFloodVoidV2()
@@ -9892,12 +9876,16 @@ do
 				end
 				local root = Hub.getActiveHRP()
 				if not root then return end
-				local structure = workspace:FindFirstChild("Structure")
-				local flood = structure and structure:FindFirstChild("FloodLevel")
-				local water = workspace:FindFirstChild("WaterLevel")
-				local surfaceY = (water and water:IsA("BasePart")) and (water.Position.Y - 2.5) or 0
-				if flood and flood:IsA("BasePart") then
-					surfaceY = math.max(surfaceY, flood.Position.Y - 2.5)
+				local now = os.clock()
+				if now - lastLookup >= 0.5 or (cachedFlood and not cachedFlood.Parent) or (cachedWater and not cachedWater.Parent) then
+					lastLookup = now
+					local structure = workspace:FindFirstChild("Structure")
+					cachedFlood = structure and structure:FindFirstChild("FloodLevel") or nil
+					cachedWater = workspace:FindFirstChild("WaterLevel") or nil
+				end
+				local surfaceY = (cachedWater and cachedWater:IsA("BasePart")) and (cachedWater.Position.Y - 2.5) or 0
+				if cachedFlood and cachedFlood:IsA("BasePart") then
+					surfaceY = math.max(surfaceY, cachedFlood.Position.Y - 2.5)
 				end
 				plat.Position = Vector3.new(root.Position.X, surfaceY, root.Position.Z)
 			end)

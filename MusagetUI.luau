@@ -1767,7 +1767,7 @@ function MusagetUI.new(opts)
 
 		local filteredIdx = {}
 		local pool = {}
-		local starW = favKey and sc(24) or 0
+		local starW = favKey and sc(28) or 0
 		local filterRows -- forward decl
 
 		local function isSelected(val)
@@ -1784,7 +1784,7 @@ function MusagetUI.new(opts)
 					entry.starImg.ImageTransparency = 0
 				else
 					entry.starImg.ImageColor3 = active and self.Palette.AccentText or self.Palette.SubText
-					entry.starImg.ImageTransparency = 0.45
+					entry.starImg.ImageTransparency = 0.2
 				end
 			end
 		end
@@ -1799,6 +1799,7 @@ function MusagetUI.new(opts)
 				}, listFrame)
 				local btn = make("TextButton", {
 					Size = UDim2.new(1, -starW, 1, 0),
+					Position = UDim2.fromOffset(0, 0),
 					BackgroundTransparency = 1,
 					BorderSizePixel = 0,
 					Text = "",
@@ -1810,23 +1811,26 @@ function MusagetUI.new(opts)
 				}, row)
 				btn.Font = self.Font
 				local starBtn, starImg = nil, nil
-				local entry = { row = row, btn = btn, starImg = nil, optIdx = 0 }
+				local entry = { row = row, btn = btn, starBtn = nil, starImg = nil, optIdx = 0 }
 				if favKey then
 					starBtn = make("TextButton", {
+						Name = "FavStar",
 						Size = UDim2.fromOffset(starW, ROW_H),
 						Position = UDim2.new(1, -starW, 0, 0),
 						BackgroundTransparency = 1,
 						BorderSizePixel = 0,
 						Text = "",
 						AutoButtonColor = false,
-						ZIndex = 505,
+						Active = true,
+						ZIndex = 506,
 					}, row)
 					starImg = self:_makeIcon("star", {
-						Size = UDim2.fromOffset(sc(13), sc(13)),
+						Size = UDim2.fromOffset(sc(14), sc(14)),
 						Position = UDim2.fromScale(0.5, 0.5),
 						AnchorPoint = Vector2.new(0.5, 0.5),
-						ZIndex = 506,
+						ZIndex = 507,
 					}, starBtn)
+					entry.starBtn = starBtn
 					entry.starImg = starImg
 					starBtn.MouseButton1Click:Connect(function()
 						local lbl = labels[entry.optIdx]
