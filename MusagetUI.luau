@@ -2892,7 +2892,7 @@ function MusagetUI.new(opts)
 		self:_regTheme(counterLbl, "TextColor3", "Accent")
 		self:_regFont(counterLbl)
 
-		local brandText = tostring(wcfg.BrandText or "Musaget UI")
+		local brandText = tostring(wcfg.BrandText or ("Musaget UI v" .. tostring(MusagetUI.Version)))
 		local brandW = measureTextW(brandText, scT(10), lib.Font) + 6
 		local brandRight = showCounter and (counterRight + counterW + sc(8)) or (counterRight + sc(2))
 		local brandLbl = make("TextLabel", {
