@@ -1838,16 +1838,17 @@ function MusagetUI.new(opts)
 	function lib:_addFloatingCard(meta)
 		if not meta or not meta.id or self._floatingCards[meta.id] then return end
 		local kind = meta.kind
-		if kind ~= "Toggle" and kind ~= "Button" and kind ~= "Slider" and kind ~= "Input" and kind ~= "Dropdown" then
+		if kind ~= "Toggle" and kind ~= "Button" and kind ~= "Slider" and kind ~= "HueSlider"
+			and kind ~= "ColorPicker" and kind ~= "Input" and kind ~= "Dropdown" and kind ~= "List" then
 			return
 		end
 		if not fhkGui or not fhkGui.Parent then return end
 
-		local isWide = (kind == "Slider" or kind == "Input" or kind == "Dropdown")
+		local isWide = (kind == "Slider" or kind == "HueSlider" or kind == "Input" or kind == "Dropdown" or kind == "List" or kind == "ColorPicker")
 		local defW = isWide and 156 or 74
-		local defH = isWide and 64 or 74
+		local defH = (kind == "ColorPicker") and 54 or (isWide and 64 or 74)
 		local minW = isWide and 110 or 48
-		local minH = isWide and 50 or 48
+		local minH = isWide and 48 or 48
 		local maxW = isWide and 280 or 200
 		local maxH = isWide and 150 or 180
 
@@ -1879,7 +1880,6 @@ function MusagetUI.new(opts)
 				AutoButtonColor = false,
 				ZIndex = 20,
 			}, fhkGui)
-			corner(btn, 10)
 			local st = stroke(btn, self.Palette.Border, 1.5, 0)
 			card.btn = btn
 			card.stroke = st
@@ -1904,7 +1904,6 @@ function MusagetUI.new(opts)
 					BorderSizePixel = 0,
 					ZIndex = 24,
 				}, btn)
-				corner(dot, 4)
 			end
 
 			local function updateTextSize(w, h)
@@ -1932,6 +1931,8 @@ function MusagetUI.new(opts)
 			end
 
 			local syncSlider = nil
+			local syncHueSlider = nil
+			local syncColorPicker = nil
 			local syncDropdown = nil
 			local inputBox = nil
 			local inputFrame = nil
@@ -1957,7 +1958,7 @@ function MusagetUI.new(opts)
 						btn.BackgroundTransparency = 0.14
 						if dot then dot.BackgroundColor3 = Color3.fromRGB(95, 95, 102) end
 					end
-				elseif kind == "Dropdown" then
+				elseif kind == "Dropdown" or kind == "List" then
 					if syncDropdown then syncDropdown() end
 					local v = meta.getValue and meta.getValue()
 					local hasVal = (v ~= nil and v ~= "")
@@ -1977,6 +1978,18 @@ function MusagetUI.new(opts)
 					end
 				elseif kind == "Slider" then
 					if syncSlider then syncSlider() end
+					st.Color = idleStroke
+					st.Thickness = 1.5
+					btn.BackgroundColor3 = baseBg
+					btn.BackgroundTransparency = 0.14
+				elseif kind == "HueSlider" then
+					if syncHueSlider then syncHueSlider() end
+					st.Color = idleStroke
+					st.Thickness = 1.5
+					btn.BackgroundColor3 = baseBg
+					btn.BackgroundTransparency = 0.14
+				elseif kind == "ColorPicker" then
+					if syncColorPicker then syncColorPicker() end
 					st.Color = idleStroke
 					st.Thickness = 1.5
 					btn.BackgroundColor3 = baseBg
@@ -2016,6 +2029,7 @@ function MusagetUI.new(opts)
 				local step = tonumber(meta.cfg.Step) or 1
 				local suffix = meta.cfg.Suffix and tostring(meta.cfg.Suffix) or ""
 
+				-- Square track, fill, and thumb matching main menu (thumb-only grab!)
 				local track = make("Frame", {
 					Size = UDim2.new(1, -24, 0, 6),
 					Position = UDim2.new(0, 10, 1, -20),
@@ -2023,7 +2037,6 @@ function MusagetUI.new(opts)
 					BorderSizePixel = 0,
 					ZIndex = 22,
 				}, btn)
-				corner(track, 3)
 
 				local fill = make("Frame", {
 					Size = UDim2.fromScale(0, 1),
@@ -2031,17 +2044,26 @@ function MusagetUI.new(opts)
 					BorderSizePixel = 0,
 					ZIndex = 23,
 				}, track)
-				corner(fill, 3)
 
 				local knob = make("Frame", {
-					Size = UDim2.fromOffset(12, 12),
+					Size = UDim2.fromOffset(14, 14),
 					AnchorPoint = Vector2.new(0.5, 0.5),
 					Position = UDim2.fromScale(0, 0.5),
-					BackgroundColor3 = Color3.fromRGB(245, 245, 248),
-					BorderSizePixel = 0,
+					BackgroundColor3 = Color3.fromRGB(246, 246, 250),
+					BorderSizePixel = 1,
+					BorderColor3 = Color3.fromRGB(18, 18, 22),
 					ZIndex = 24,
 				}, track)
-				corner(knob, 6)
+
+				local knobHit = make("TextButton", {
+					Size = UDim2.fromOffset(28, 26),
+					Position = UDim2.fromScale(0.5, 0.5),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					BackgroundTransparency = 1,
+					Text = "",
+					AutoButtonColor = false,
+					ZIndex = 25,
+				}, knob)
 
 				syncSlider = function()
 					local val = snapStep(tonumber(meta.getValue and meta.getValue()) or minV, minV, maxV, step)
@@ -2053,22 +2075,11 @@ function MusagetUI.new(opts)
 					label.Text = tostring(meta.title) .. ": " .. formatNumber(val, step) .. suffix
 				end
 
-				local hit = make("TextButton", {
-					Size = UDim2.new(1, 8, 0, 26),
-					Position = UDim2.fromScale(0.5, 0.5),
-					AnchorPoint = Vector2.new(0.5, 0.5),
-					BackgroundTransparency = 1,
-					Text = "",
-					AutoButtonColor = false,
-					ZIndex = 25,
-				}, track)
-
-				hit.InputBegan:Connect(function(inp)
+				knobHit.InputBegan:Connect(function(inp)
 					if not isPointerDown(inp) then return end
 					local lastVal = nil
 					self:_beginDrag(inp, {
-						deadzone = 4,
-						axis = "x",
+						deadzone = 0,
 						immediate = false,
 						onMove = function(pos)
 							if not track.Parent then return end
@@ -2082,6 +2093,107 @@ function MusagetUI.new(opts)
 						end,
 					})
 				end)
+			elseif kind == "HueSlider" then
+				label.Size = UDim2.new(1, -14, 0, 18)
+				label.Position = UDim2.fromOffset(7, 5)
+				label.TextXAlignment = Enum.TextXAlignment.Left
+				updateTextSize(curW, curH)
+
+				local bar = make("Frame", {
+					Size = UDim2.new(1, -24, 0, 10),
+					Position = UDim2.new(0, 10, 1, -22),
+					BackgroundColor3 = Color3.new(1, 1, 1),
+					BorderSizePixel = 0,
+					ZIndex = 22,
+				}, btn)
+				make("UIGradient", { Color = HUE_SEQUENCE }, bar)
+
+				local knob = make("Frame", {
+					Size = UDim2.fromOffset(12, 16),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromScale(0, 0.5),
+					BackgroundColor3 = Color3.new(1, 1, 1),
+					BorderSizePixel = 1,
+					BorderColor3 = Color3.new(0, 0, 0),
+					ZIndex = 24,
+				}, bar)
+
+				local knobHit = make("TextButton", {
+					Size = UDim2.fromOffset(28, 26),
+					Position = UDim2.fromScale(0.5, 0.5),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					BackgroundTransparency = 1,
+					Text = "",
+					AutoButtonColor = false,
+					ZIndex = 25,
+				}, knob)
+
+				syncHueSlider = function()
+					local val = clamp(tonumber(meta.getValue and meta.getValue()) or 0, 0, 1)
+					knob.Position = UDim2.fromScale(val, 0.5)
+					label.Text = tostring(meta.title) .. ": " .. tostring(round(val * 360)) .. "°"
+				end
+
+				knobHit.InputBegan:Connect(function(inp)
+					if not isPointerDown(inp) then return end
+					local lastDeg = nil
+					self:_beginDrag(inp, {
+						deadzone = 0,
+						immediate = false,
+						onMove = function(pos)
+							if not bar.Parent then return end
+							local tw = math.max(1, bar.AbsoluteSize.X)
+							local frac = clamp((pos.X - bar.AbsolutePosition.X) / tw, 0, 1)
+							local deg = round(frac * 360)
+							if deg == lastDeg then return end
+							lastDeg = deg
+							if meta.setValue then meta.setValue(frac) end
+							syncHueSlider()
+						end,
+					})
+				end)
+			elseif kind == "ColorPicker" then
+				label.Size = UDim2.new(1, -14, 0, 18)
+				label.Position = UDim2.fromOffset(7, 4)
+				label.TextXAlignment = Enum.TextXAlignment.Left
+				label.Text = tostring(meta.title)
+				updateTextSize(curW, curH)
+
+				inputFrame = make("Frame", {
+					Size = UDim2.new(1, -24, 0, 22),
+					Position = UDim2.new(0, 8, 1, -8),
+					AnchorPoint = Vector2.new(0, 1),
+					BackgroundColor3 = self.Palette.Input,
+					BorderSizePixel = 0,
+					ZIndex = 23,
+				}, btn)
+				inputStroke = stroke(inputFrame, self.Palette.Border, 1, 0.25)
+
+				local swatch = make("Frame", {
+					Size = UDim2.fromOffset(18, 14),
+					Position = UDim2.new(0, 5, 0.5, 0),
+					AnchorPoint = Vector2.new(0, 0.5),
+					BorderSizePixel = 0,
+					ZIndex = 24,
+				}, inputFrame)
+
+				local hexLbl = make("TextLabel", {
+					Size = UDim2.new(1, -30, 1, 0),
+					Position = UDim2.fromOffset(27, 0),
+					BackgroundTransparency = 1,
+					TextSize = 11,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					ZIndex = 24,
+				}, inputFrame)
+				self:_regFont(hexLbl)
+
+				syncColorPicker = function()
+					local c = meta.getValue and meta.getValue()
+					if typeof(c) ~= "Color3" then c = self.Palette.Accent end
+					swatch.BackgroundColor3 = c
+					hexLbl.Text = colorToHex(c)
+					hexLbl.TextColor3 = self.Palette.Text
+				end
 			elseif kind == "Input" then
 				label.Size = UDim2.new(1, -14, 0, 18)
 				label.Position = UDim2.fromOffset(7, 4)
@@ -2097,7 +2209,6 @@ function MusagetUI.new(opts)
 					BorderSizePixel = 0,
 					ZIndex = 23,
 				}, btn)
-				corner(inputFrame, 5)
 				inputStroke = stroke(inputFrame, self.Palette.Border, 1, 0.25)
 
 				inputBox = make("TextBox", {
@@ -2127,7 +2238,7 @@ function MusagetUI.new(opts)
 						inputBox.Text = ""
 					end
 				end)
-			elseif kind == "Dropdown" then
+			elseif kind == "Dropdown" or kind == "List" then
 				label.Size = UDim2.new(1, -14, 0, 18)
 				label.Position = UDim2.fromOffset(7, 4)
 				label.TextXAlignment = Enum.TextXAlignment.Left
@@ -2142,7 +2253,6 @@ function MusagetUI.new(opts)
 					BorderSizePixel = 0,
 					ZIndex = 23,
 				}, btn)
-				corner(inputFrame, 5)
 				inputStroke = stroke(inputFrame, self.Palette.Border, 1, 0.25)
 
 				local valLbl = make("TextLabel", {
@@ -2167,9 +2277,10 @@ function MusagetUI.new(opts)
 				syncDropdown = function()
 					local v = meta.getValue and meta.getValue()
 					local txt = nil
+					local optsList = (kind == "List") and (meta.cfg and meta.cfg.Items) or (meta.cfg and meta.cfg.Options)
 					if meta.cfg and meta.cfg.Multi and type(v) == "table" then
 						local list = {}
-						for _, opt in ipairs(meta.cfg.Options or {}) do
+						for _, opt in ipairs(optsList or {}) do
 							if v[opt] then table.insert(list, tostring(opt)) end
 						end
 						txt = #list > 0 and table.concat(list, ", ") or nil
@@ -2268,18 +2379,37 @@ function MusagetUI.new(opts)
 								if btn and btn.Parent then applyVisual() end
 							end)
 							meta.trigger()
-						elseif kind == "Dropdown" then
+						elseif kind == "Dropdown" or kind == "List" then
+							local optsList = (kind == "List") and (meta.cfg and meta.cfg.Items) or (meta.cfg and meta.cfg.Options)
 							self:_openDropdownPicker({
 								Title = meta.title,
-								Options = meta.cfg.Options or {},
-								Multi = meta.cfg.Multi == true,
+								Options = optsList or {},
+								Multi = meta.cfg and meta.cfg.Multi == true,
 								Selected = meta.getValue and meta.getValue() or nil,
-								Searchable = meta.cfg.Searchable,
-								SearchPlaceholder = meta.cfg.SearchPlaceholder,
+								Searchable = meta.cfg and meta.cfg.Searchable,
+								SearchPlaceholder = meta.cfg and meta.cfg.SearchPlaceholder,
 								OnSelect = function(picked)
 									if meta.setValue then meta.setValue(picked) end
 									applyVisual()
 								end,
+							})
+						elseif kind == "ColorPicker" then
+							local curCol = meta.getValue and meta.getValue() or self.Palette.Accent
+							self:OpenColorPicker({
+								Title = meta.title,
+								Color = curCol,
+								OnLive = (meta.cfg and meta.cfg.LiveUpdate) and function(c)
+									if meta.setValue then meta.setValue(c) end
+									applyVisual()
+								end or nil,
+								OnApply = function(c)
+									if meta.setValue then meta.setValue(c) end
+									applyVisual()
+								end,
+								OnCancel = (meta.cfg and meta.cfg.LiveUpdate) and function(orig)
+									if meta.setValue then meta.setValue(orig) end
+									applyVisual()
+								end or nil,
 							})
 						end
 					end,
@@ -2527,6 +2657,26 @@ function MusagetUI.new(opts)
 					elseif meta.setValue then meta.setValue(txt) end
 				end,
 			})
+		elseif kind == "HueSlider" then
+			self._favControls[mid] = self._favSection:_addMirrorControl("HueSlider", {
+				Title = meta.title, Default = meta.getValue and meta.getValue() or meta.cfg.Default,
+				_favRemoveId = mid,
+				Callback = function(v) if meta.setValue then meta.setValue(v) end end,
+			})
+		elseif kind == "ColorPicker" then
+			self._favControls[mid] = self._favSection:_addMirrorControl("ColorPicker", {
+				Title = meta.title, LiveUpdate = meta.cfg.LiveUpdate,
+				Default = meta.getValue and meta.getValue() or meta.cfg.Default,
+				_favRemoveId = mid,
+				Callback = function(c) if meta.setValue then meta.setValue(c) end end,
+			})
+		elseif kind == "List" then
+			self._favControls[mid] = self._favSection:_addMirrorControl("List", {
+				Title = meta.title, Items = meta.cfg.Items, MaxHeight = meta.cfg.MaxHeight,
+				Default = meta.getValue and meta.getValue() or meta.cfg.Default,
+				_favRemoveId = mid,
+				Callback = function(v) if meta.setValue then meta.setValue(v) end end,
+			})
 		end
 	end
 
@@ -2609,7 +2759,27 @@ function MusagetUI.new(opts)
 				local meta = lib.FeatureRegistry[id]
 				if meta then
 					if meta.kind == "Toggle" and meta.toggle then meta.toggle()
-					elseif meta.kind == "Button" and meta.trigger then meta.trigger() end
+					elseif meta.kind == "Button" and meta.trigger then meta.trigger()
+					elseif (meta.kind == "Dropdown" or meta.kind == "List") then
+						local optsList = (meta.kind == "List") and (meta.cfg and meta.cfg.Items) or (meta.cfg and meta.cfg.Options)
+						lib:_openDropdownPicker({
+							Title = meta.title,
+							Options = optsList or {},
+							Multi = meta.cfg and meta.cfg.Multi == true,
+							Selected = meta.getValue and meta.getValue() or nil,
+							Searchable = meta.cfg and meta.cfg.Searchable,
+							SearchPlaceholder = meta.cfg and meta.cfg.SearchPlaceholder,
+							OnSelect = function(picked) if meta.setValue then meta.setValue(picked) end end,
+						})
+					elseif meta.kind == "ColorPicker" then
+						lib:OpenColorPicker({
+							Title = meta.title,
+							Color = meta.getValue and meta.getValue() or lib.Palette.Accent,
+							OnLive = (meta.cfg and meta.cfg.LiveUpdate) and function(c) if meta.setValue then meta.setValue(c) end end or nil,
+							OnApply = function(c) if meta.setValue then meta.setValue(c) end end,
+							OnCancel = (meta.cfg and meta.cfg.LiveUpdate) and function(orig) if meta.setValue then meta.setValue(orig) end end or nil,
+						})
+					end
 				end
 			end
 		end
@@ -3936,6 +4106,10 @@ function MusagetUI.new(opts)
 							if proxy then proxy.Value = val end
 							knob.Position = UDim2.new(val, 0, 0.5, 0)
 							vLbl.Text = tostring(deg) .. "°"
+							if id and lib._favControls[id] and lib._favControls[id]._syncVisual then
+								lib._favControls[id]._syncVisual(val)
+							end
+							if id then lib:_syncFloatingCard(id) end
 							if not silent and type(ecfg.Callback) == "function" then
 								pcall(ecfg.Callback, val, Color3.fromHSV(val, 1, 1))
 							end
@@ -3961,6 +4135,13 @@ function MusagetUI.new(opts)
 						return {
 							Frame = row, _rec = rec, _refreshHkBtn = rHk,
 							SetValue = function(_, nv, silent) setVal(nv, silent) end,
+							_syncVisual = function(nv)
+								local clamped = clamp(tonumber(nv) or 0, 0, 1)
+								val = clamped
+								lastDeg = round(clamped * 360)
+								knob.Position = UDim2.new(val, 0, 0.5, 0)
+								vLbl.Text = tostring(lastDeg) .. "°"
+							end,
 							Destroy = function() row:Destroy() end,
 						}
 
@@ -3970,7 +4151,7 @@ function MusagetUI.new(opts)
 						local row = makeFlatRow("TextButton", { Text = "", AutoButtonColor = false })
 
 						local tLbl = make("TextLabel", {
-							Size = UDim2.new(1, allowFav and -sc(114) or -sc(88), 1, 0),
+							Size = UDim2.new(1, (allowFav and -sc(114) or -sc(88)) - hkExtra, 1, 0),
 							Position = UDim2.fromOffset(7, 0),
 							BackgroundTransparency = 1, Text = eTitle, TextSize = scT(11),
 							TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
@@ -3980,7 +4161,7 @@ function MusagetUI.new(opts)
 
 						local hexLbl = make("TextLabel", {
 							Size = UDim2.fromOffset(sc(56), sc(14)),
-							Position = UDim2.new(1, allowFav and -sc(52) or -sc(32), 0.5, 0),
+							Position = UDim2.new(1, (allowFav and -sc(52) or -sc(32)) - hkExtra, 0.5, 0),
 							AnchorPoint = Vector2.new(1, 0.5),
 							BackgroundTransparency = 1, Text = colorToHex(col), TextSize = scT(10),
 							TextXAlignment = Enum.TextXAlignment.Right,
@@ -3990,7 +4171,7 @@ function MusagetUI.new(opts)
 
 						local swatch = make("Frame", {
 							Size = UDim2.fromOffset(sc(20), sc(14)),
-							Position = UDim2.new(1, allowFav and -sc(26) or -7, 0.5, 0),
+							Position = UDim2.new(1, (allowFav and -sc(26) or -7) - hkExtra, 0.5, 0),
 							AnchorPoint = Vector2.new(1, 0.5),
 							BackgroundColor3 = col,
 							BorderSizePixel = 0,
@@ -4002,6 +4183,10 @@ function MusagetUI.new(opts)
 							if proxy then proxy.Value = col end
 							swatch.BackgroundColor3 = col
 							hexLbl.Text = colorToHex(col)
+							if id and lib._favControls[id] and lib._favControls[id]._syncVisual then
+								lib._favControls[id]._syncVisual(col)
+							end
+							if id then lib:_syncFloatingCard(id) end
 							if not silent and type(ecfg.Callback) == "function" then
 								pcall(ecfg.Callback, col)
 							end
@@ -4016,14 +4201,23 @@ function MusagetUI.new(opts)
 								OnCancel = ecfg.LiveUpdate and function(orig) setVal(orig, false) end or nil,
 							})
 						end)
+						row.MouseButton2Click:Connect(function()
+							if allowFav and favId then lib:BeginHotkeyBind(favId) end
+						end)
 
-						local rStar = attachStar(row, favId, allowFav, 4)
-						if not ecfg._favRemoveId and id and lib.FeatureRegistry[id] then lib.FeatureRegistry[id].refreshStar = rStar end
+						local rStar, rHk = attachStar(row, favId, allowFav, 4, nil, isFavMirror)
+						if not isFavMirror and id and lib.FeatureRegistry[id] then lib.FeatureRegistry[id].refreshStar = rStar end
 
 						local rec = pushItem(row, h)
 						return {
-							Frame = row, _rec = rec,
+							Frame = row, _rec = rec, _refreshHkBtn = rHk,
 							SetValue = function(_, nc, silent) setVal(nc, silent) end,
+							_syncVisual = function(nc)
+								if typeof(nc) ~= "Color3" then return end
+								col = nc
+								swatch.BackgroundColor3 = col
+								hexLbl.Text = colorToHex(col)
+							end,
 							Destroy = function() row:Destroy() end,
 						}
 
@@ -4085,6 +4279,9 @@ function MusagetUI.new(opts)
 								Searchable = ecfg.Searchable, SearchPlaceholder = ecfg.SearchPlaceholder,
 								OnSelect = function(picked) setVal(picked, false) end,
 							})
+						end)
+						row.MouseButton2Click:Connect(function()
+							if allowFav and favId then lib:BeginHotkeyBind(favId) end
 						end)
 
 						local rStar, rHk = attachStar(row, favId, allowFav, 4, nil, isFavMirror)
@@ -4241,12 +4438,15 @@ function MusagetUI.new(opts)
 
 						local box = makeFlatRow("Frame")
 						local tLbl = make("TextLabel", {
-							Size = UDim2.new(1, -14, 0, sc(16)), Position = UDim2.fromOffset(7, 2),
+							Size = UDim2.new(1, (allowFav and -sc(34) or -14) - hkExtra, 0, sc(16)), Position = UDim2.fromOffset(7, 2),
 							BackgroundTransparency = 1, Text = eTitle, TextSize = scT(11),
-							TextXAlignment = Enum.TextXAlignment.Left,
+							TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
 						}, box)
 						lib:_regTheme(tLbl, "TextColor3", "SubText")
 						lib:_regFont(tLbl)
+
+						local rStar, rHk = attachStar(box, favId, allowFav, 4, sc(1), isFavMirror)
+						if not isFavMirror and id and lib.FeatureRegistry[id] then lib.FeatureRegistry[id].refreshStar = rStar end
 
 						local scFrame = make("ScrollingFrame", {
 							Size = UDim2.new(1, -10, 0, scH), Position = UDim2.fromOffset(5, sc(19)),
@@ -4310,6 +4510,10 @@ function MusagetUI.new(opts)
 								end
 								local val = items[idx]
 								if proxy then proxy.Value = val end
+								if id and lib._favControls[id] and lib._favControls[id]._syncVisual then
+									lib._favControls[id]._syncVisual(val)
+								end
+								if id then lib:_syncFloatingCard(id) end
 								if type(ecfg.Callback) == "function" then pcall(ecfg.Callback, val, idx) end
 							end)
 						end
@@ -4339,7 +4543,27 @@ function MusagetUI.new(opts)
 
 						local rec = pushItem(box, function() return sc(24) + scH end)
 						return {
-							Frame = box, _rec = rec,
+							Frame = box, _rec = rec, _refreshHkBtn = rHk,
+							SetValue = function(_, nv, silent)
+								selIdx = 0
+								for i = 1, #items do
+									if items[i] == nv then selIdx = i; break end
+								end
+								if proxy then proxy.Value = nv end
+								renderVisible(true)
+								if id and lib._favControls[id] and lib._favControls[id]._syncVisual then
+									lib._favControls[id]._syncVisual(nv)
+								end
+								if id then lib:_syncFloatingCard(id) end
+								if not silent and type(ecfg.Callback) == "function" then pcall(ecfg.Callback, nv, selIdx) end
+							end,
+							_syncVisual = function(nv)
+								selIdx = 0
+								for i = 1, #items do
+									if items[i] == nv then selIdx = i; break end
+								end
+								renderVisible(true)
+							end,
 							SetItems = function(_, ni)
 								syncPool(ni)
 								sec._dirty = true
@@ -4533,6 +4757,11 @@ function MusagetUI.new(opts)
 						function proxy:SetContent(s) self.Content = s; if self._raw and self._raw.SetContent then self._raw:SetContent(s) end end
 						function proxy:SetOpen(f) if self._raw and self._raw.SetOpen then self._raw:SetOpen(f) end end
 					elseif kind == "List" then
+						function proxy:SetValue(v, silent)
+							self.Value = v
+							if self._raw and self._raw.SetValue then self._raw:SetValue(v, silent)
+							elseif not silent and type(ecfg.Callback) == "function" then pcall(ecfg.Callback, v) end
+						end
 						function proxy:SetItems(it) ecfg.Items = it; if self._raw and self._raw.SetItems then self._raw:SetItems(it) end end
 						function proxy:GetValue() return self.Value end
 					elseif kind == "Image" then

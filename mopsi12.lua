@@ -45,6 +45,7 @@ local TeleportService = game:GetService("TeleportService")
 local StatsService = game:GetService("Stats")
 local Lighting = game:GetService("Lighting")
 local LocalizationService = game:GetService("LocalizationService")
+local TextService = game:GetService("TextService")
 local Debris = game:GetService("Debris")
 local StarterGui = game:GetService("StarterGui")
 local GuiService = game:GetService("GuiService")
@@ -1090,17 +1091,38 @@ do
 	local statsLbl = nil
 	local statsJob = nil
 	local statsConns = {}
-	local W_PILL, H_PILL = 166, 26
+	local curW, curH = 92, 22
+	local PAD_X = 7
 
 	local function getVP()
 		local c = Hub.Cache.Camera or workspace.CurrentCamera
 		return c and c.ViewportSize or Vector2.new(1280, 720)
 	end
 
-	local function clampPill(x, y)
+	local function clampPill(x, y, w, h)
 		local vp = getVP()
-		return math.clamp(math.floor(x + 0.5), 6, math.max(6, vp.X - W_PILL - 6)),
-			math.clamp(math.floor(y + 0.5), 6, math.max(6, vp.Y - H_PILL - 6))
+		w = w or curW
+		h = h or curH
+		return math.clamp(math.floor(x + 0.5), 6, math.max(6, vp.X - w - 6)),
+			math.clamp(math.floor(y + 0.5), 6, math.max(6, vp.Y - h - 6))
+	end
+
+	local function fitPillToText(text)
+		local tw = math.ceil(#text * 6.8)
+		local ok, sz = pcall(function()
+			return TextService:GetTextSize(text, 12, ui.Font, Vector2.new(400, 40))
+		end)
+		if ok and sz and sz.X > 0 then
+			tw = math.ceil(sz.X)
+		end
+		local nw = math.max(44, tw + PAD_X * 2)
+		if nw ~= curW and statsPill and statsPill.Parent then
+			local prevCenter = statsPill.Position.X.Offset + curW * 0.5
+			curW = nw
+			statsPill.Size = UDim2.fromOffset(curW, curH)
+			local nx, ny = clampPill(prevCenter - curW * 0.5, statsPill.Position.Y.Offset, curW, curH)
+			statsPill.Position = UDim2.fromOffset(nx, ny)
+		end
 	end
 
 	local function readPingMs()
@@ -1143,29 +1165,28 @@ do
 		statsGui.DisplayOrder = 15
 		statsGui.Parent = parent
 
+		local initText = string.format("-- FPS | %d ms", readPingMs())
+		curW = 92
 		local vp = getVP()
-		local ix = Settings.FloatingStatsPos and Settings.FloatingStatsPos.X or math.floor((vp.X - W_PILL) * 0.5)
+		local ix = Settings.FloatingStatsPos and Settings.FloatingStatsPos.X or math.floor((vp.X - curW) * 0.5)
 		local iy = Settings.FloatingStatsPos and Settings.FloatingStatsPos.Y or 8
-		ix, iy = clampPill(ix, iy)
+		ix, iy = clampPill(ix, iy, curW, curH)
 
-		statsPill = Instance.new("TextButton")
-		statsPill.Size = UDim2.fromOffset(W_PILL, H_PILL)
+		-- Non-interactive Frame (Active = false) so taps pass STRAIGHT through to buttons underneath!
+		statsPill = Instance.new("Frame")
+		statsPill.Size = UDim2.fromOffset(curW, curH)
 		statsPill.Position = UDim2.fromOffset(ix, iy)
 		statsPill.BackgroundColor3 = ui.Palette.Primary
-		statsPill.BackgroundTransparency = 0.2
+		statsPill.BackgroundTransparency = 0.25
 		statsPill.BorderSizePixel = 0
-		statsPill.Text = ""
-		statsPill.AutoButtonColor = false
+		statsPill.Active = false
 		statsPill.Parent = statsGui
 
-		local cr = Instance.new("UICorner")
-		cr.CornerRadius = UDim.new(1, 0)
-		cr.Parent = statsPill
-
 		local st = Instance.new("UIStroke")
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		st.Color = ui.Palette.Accent
 		st.Thickness = 1
-		st.Transparency = 0.25
+		st.Transparency = 0.3
 		st.Parent = statsPill
 
 		statsLbl = Instance.new("TextLabel")
@@ -1174,34 +1195,16 @@ do
 		statsLbl.Font = ui.Font
 		statsLbl.TextSize = 12
 		statsLbl.TextColor3 = ui.Palette.HeaderText
-		statsLbl.Text = string.format("-- FPS | %d ms", readPingMs())
+		statsLbl.Text = initText
+		statsLbl.Active = false
 		statsLbl.Parent = statsPill
 
-		table.insert(statsConns, statsPill.InputBegan:Connect(function(inp)
-			if inp.UserInputState ~= Enum.UserInputState.Begin then return end
-			if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
-			local sx, sy = statsPill.Position.X.Offset, statsPill.Position.Y.Offset
-			ui:_beginDrag(inp, {
-				deadzone = 6,
-				immediate = false,
-				onMove = function(pos, startMouse)
-					if not statsPill or not statsPill.Parent then return end
-					local d = pos - startMouse
-					local nx, ny = clampPill(sx + d.X, sy + d.Y)
-					statsPill.Position = UDim2.fromOffset(nx, ny)
-				end,
-				onEnd = function(_, started)
-					if started and statsPill and statsPill.Parent then
-						Settings.FloatingStatsPos = { X = statsPill.Position.X.Offset, Y = statsPill.Position.Y.Offset }
-						Hub:SaveConfig()
-					end
-				end,
-			})
-		end))
+		fitPillToText(initText)
 
-		-- Count frames via lightweight counter, update text at ~3Hz (no GC churn)
+		-- Count frames via lightweight counter, update text & tight width at ~3Hz
 		local frames = 0
 		local lastT = os.clock()
+		local lastTxt = initText
 		local fpsConn = RunService.RenderStepped:Connect(function()
 			frames = frames + 1
 		end)
@@ -1218,7 +1221,12 @@ do
 				local fps = math.clamp(math.floor(frames / elapsed + 0.5), 0, 999)
 				frames = 0
 				lastT = now
-				statsLbl.Text = string.format("%d FPS | %d ms", fps, readPingMs())
+				local txt = string.format("%d FPS | %d ms", fps, readPingMs())
+				if txt ~= lastTxt then
+					lastTxt = txt
+					statsLbl.Text = txt
+					fitPillToText(txt)
+				end
 				statsPill.BackgroundColor3 = ui.Palette.Primary
 				st.Color = ui.Palette.Accent
 				statsLbl.TextColor3 = ui.Palette.HeaderText
@@ -1279,7 +1287,6 @@ local schedStatus = StatusSec:AddStatus({ Title = L("Циклы (RunService)", "
 local themeStatus = StatusSec:AddStatus({ Title = L("Тема", "Theme"), Text = ui.ThemeName, State = "info" })
 StatusSec:AddButton({
 	Title = L("Обновить статус", "Refresh Status"),
-	Favorite = false,
 	Callback = function()
 		local ld, tot = ui:GetFeatureCount()
 		featStatus:SetStatus(tostring(ld) .. "/" .. tostring(tot), "ok")
@@ -1292,7 +1299,6 @@ local SocialSec = HomeTab:AddSection(L("Следите за обновления
 SocialSec:AddButton({
 	Title = "Telegram: @mopsihub",
 	Description = "t.me/mopsihub",
-	Favorite = false,
 	Callback = function()
 		if setClip("https://t.me/mopsihub") then
 			notify(L("Успех", "Success"), L("Ссылка на Telegram скопирована!", "Telegram link copied!"), "ok")
@@ -1304,7 +1310,6 @@ SocialSec:AddButton({
 SocialSec:AddButton({
 	Title = "Discord: MOPSI-Hub",
 	Description = "discord.gg/utfmMpSwj",
-	Favorite = false,
 	Callback = function()
 		if setClip("https://discord.gg/utfmMpSwj") then
 			notify(L("Успех", "Success"), L("Ссылка на Discord скопирована!", "Discord link copied!"), "ok")
@@ -1334,7 +1339,6 @@ local showHotkeysSetToggle = nil
 local showHotkeysFavToggle = FavCtrlSec:AddToggle({
 	Title = L("Показывать плавающие хоткеи", "Show Floating Hotkeys"),
 	Default = Settings.HideHotkeys ~= true,
-	Favorite = false,
 	Callback = function(v)
 		Settings.HideHotkeys = not (v == true)
 		ui:SetHideHotkeys(Settings.HideHotkeys)
@@ -1344,7 +1348,6 @@ local showHotkeysFavToggle = FavCtrlSec:AddToggle({
 })
 FavCtrlSec:AddButton({
 	Title = L("Очистить всё избранное", "Clear All Favorites"),
-	Favorite = false,
 	Callback = function()
 		local copy = ui:GetFavorites()
 		for i = 1, #copy do ui:ToggleFavorite(copy[i]) end
@@ -1425,7 +1428,6 @@ do
 		Options = Hub.Cache.PlayerLabels,
 		Default = "",
 		Searchable = true,
-		Favorite = false,
 		Callback = function(label)
 			local plr = Hub.parsePlayerFromLabel(label)
 			Hub.setTargetHighlight(plr)
@@ -1437,7 +1439,6 @@ do
 
 	TargetSec:AddButton({
 		Title = L("Обновить список игроков", "Refresh Player List"),
-		Favorite = false,
 		Callback = function()
 			rebuildPlayerLabels()
 			notify(L("Игроки", "Players"), L("Список обновлён: ", "List refreshed: ") .. tostring(#Hub.Cache.PlayerLabels), "info", 2)
@@ -1456,7 +1457,6 @@ do
 		Title = L("Цвет подсветки цели", "Target Highlight Color"),
 		Default = getTargetHighlightColor(),
 		LiveUpdate = true,
-		Favorite = false,
 		Callback = function(col)
 			Settings.TargetHighlightColor = color3ToRgbArr(col)
 			Hub.updateTargetHighlightColor()
@@ -1644,7 +1644,6 @@ do
 		Placeholder = "2 - 30",
 		Numeric = true,
 		ClearOnSubmit = true,
-		Favorite = false,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n and n >= 2 then
@@ -1669,7 +1668,6 @@ do
 		Title = L("Часть хитбокса", "Hitbox Part"),
 		Options = { "HumanoidRootPart", "Head" },
 		Default = (Settings.HitboxPart == "Head") and "Head" or "HumanoidRootPart",
-		Favorite = false,
 		Callback = function(pick)
 			if pick == "HumanoidRootPart" or pick == "Head" then
 				Settings.HitboxPart = pick
@@ -2097,7 +2095,7 @@ do
 	OrbitSec:AddInput({
 		Title = L("Ввести радиус", "Enter Radius"),
 		Placeholder = "1 - 50",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then n = math.clamp(n, 1, 50); Settings.OrbitRadius = n; orbRadSlider:SetValue(n, true); Hub:SaveConfig() end
@@ -2112,7 +2110,7 @@ do
 	OrbitSec:AddInput({
 		Title = L("Ввести скорость", "Enter Speed"),
 		Placeholder = "0 - 50",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then n = math.clamp(n, 0, 50); Settings.OrbitSpeed = n; orbSpdSlider:SetValue(n, true); Hub:SaveConfig() end
@@ -2484,13 +2482,13 @@ do
 	EspSec:AddColorPicker({
 		Title = L("Цвет ESP", "ESP Color"),
 		Default = rgbArrToColor3(Settings.ESPColor, Color3.fromRGB(255, 60, 60)),
-		LiveUpdate = true, Favorite = false,
+		LiveUpdate = true,
 		Callback = function(col) Settings.ESPColor = color3ToRgbArr(col); if Settings.ESP then stepESP() end; Hub:SaveConfig() end,
 	})
 	EspSec:AddColorPicker({
 		Title = L("Цвет текста ESP", "ESP Text Color"),
 		Default = rgbArrToColor3(Settings.ESPTextColor, Color3.new(1, 1, 1)),
-		LiveUpdate = true, Favorite = false,
+		LiveUpdate = true,
 		Callback = function(col) Settings.ESPTextColor = color3ToRgbArr(col); if Settings.ESP then stepESP() end; Hub:SaveConfig() end,
 	})
 end
@@ -2548,7 +2546,7 @@ do
 	CrossSec:AddColorPicker({
 		Title = L("Цвет Crosshair", "Crosshair Color"),
 		Default = rgbArrToColor3(Settings.CrosshairColor, Color3.fromRGB(0, 255, 140)),
-		LiveUpdate = true, Favorite = false,
+		LiveUpdate = true,
 		Callback = function(col) Settings.CrosshairColor = color3ToRgbArr(col); updateCrosshair(); Hub:SaveConfig() end,
 	})
 	local chSlider = CrossSec:AddSlider({
@@ -2560,7 +2558,7 @@ do
 	CrossSec:AddInput({
 		Title = L("Ввести размер Crosshair", "Enter Crosshair Size"),
 		Placeholder = "1 - 100",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then n = math.clamp(n, 1, 100); Settings.CrosshairSize = n; chSlider:SetValue(n, true); updateCrosshair(); Hub:SaveConfig() end
@@ -2586,7 +2584,7 @@ do
 	CamSec:AddInput({
 		Title = L("Ввести FOV", "Enter FOV"),
 		Placeholder = "1 - 120",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then
@@ -2658,7 +2656,7 @@ do
 	CamSec:AddInput({
 		Title = L("Ввести Зум", "Enter Zoom"),
 		Placeholder = "0 - 100",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then n = math.clamp(n, 0, 100); applyZoom(n); zoomSlider:SetValue(n, true) end
@@ -2799,7 +2797,7 @@ do
 	CamSec:AddInput({
 		Title = L("Ввести скорость FreeCam", "Enter FreeCam Speed"),
 		Placeholder = "5 - 300",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n and n > 0 then n = math.clamp(n, 5, 300); Settings.FreeCamSpeed = n; fcSlider:SetValue(n, true); Hub:SaveConfig() end
@@ -2932,7 +2930,7 @@ do
 		LightSec:AddInput({
 			Title = L("Ввести FPS", "Enter FPS"),
 			Placeholder = "0 - 240",
-			Numeric = true, ClearOnSubmit = true, Favorite = false,
+			Numeric = true, ClearOnSubmit = true,
 			Callback = function(raw)
 				local n = tonumber(raw)
 				if n then n = math.clamp(n, 0, 240); pcall(setfpscap, n); fpsSlider:SetValue(n, true) end
@@ -3177,7 +3175,7 @@ do
 	local rtxColorPicker = AtmoSec:AddColorPicker({
 		Title = L("Цвет RTX", "RTX Color"),
 		Default = rgbArrToColor3(Settings.RTXColor, Color3.fromRGB(160, 90, 210)),
-		LiveUpdate = true, Favorite = false,
+		LiveUpdate = true,
 		Callback = function(col)
 			if resettingRTX then return end
 			Settings.RTXColor = color3ToRgbArr(col)
@@ -3188,7 +3186,6 @@ do
 	})
 	AtmoSec:AddButton({
 		Title = L("Сбросить RTX", "Reset RTX"),
-		Favorite = false,
 		Callback = function()
 			resettingRTX = true
 			Settings.RTXCustomColor = false
@@ -3365,7 +3362,7 @@ do
 		Title = L("Тема неба", "Sky Theme"),
 		Options = SKY_OPTIONS,
 		Default = Settings.SkyType or "Sunset",
-		Searchable = true, Favorite = false,
+		Searchable = true,
 		Callback = function(pick)
 			if pick and (SKYBOXES[pick] or SKY_MODEL_IDS[pick] or pick == "Custom ID") then
 				Settings.SkyType = pick
@@ -3378,7 +3375,6 @@ do
 		Title = L("Свой ID неба", "Custom Sky ID"),
 		Placeholder = "4607457995",
 		Default = Settings.SkyCustomId or "",
-		Favorite = false,
 		Callback = function(raw)
 			local id = tostring(raw or ""):match("%d+")
 			if id and id ~= "" then
@@ -3444,7 +3440,6 @@ do
 		Title = L("Тип погоды", "Weather Type"),
 		Options = { "LightRain", "Rain", "Snow" },
 		Default = Settings.WeatherType or "LightRain",
-		Favorite = false,
 		Callback = function(pick)
 			if pick and WEATHER[pick] then
 				Settings.WeatherType = pick
@@ -3490,7 +3485,7 @@ do
 	SpdSec:AddInput({
 		Title = L("Ввести скорость ходьбы", "Enter WalkSpeed"),
 		Placeholder = "0 - 200",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then
@@ -3535,7 +3530,7 @@ do
 	SpdSec:AddInput({
 		Title = L("Ввести скорость TP Walk", "Enter TP Walk Speed"),
 		Placeholder = "5 - 250",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n and n > 0 then n = math.clamp(n, 5, 250); Settings.TPWalkSpeed = n; tpwSlider:SetValue(n, true); Hub:SaveConfig() end
@@ -3557,7 +3552,7 @@ do
 	SpdSec:AddInput({
 		Title = L("Ввести силу прыжка", "Enter JumpPower"),
 		Placeholder = "0 - 250",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then
@@ -3589,7 +3584,7 @@ do
 	SpdSec:AddInput({
 		Title = L("Ввести гравитацию", "Enter Gravity"),
 		Placeholder = "0 - 300",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then
@@ -3614,7 +3609,7 @@ do
 	SpdSec:AddInput({
 		Title = L("Ввести высоту бедер", "Enter HipHeight"),
 		Placeholder = "0 - 50",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then
@@ -3941,7 +3936,7 @@ do
 	FlySec:AddInput({
 		Title = L("Ввести скорость полета", "Enter Fly Speed"),
 		Placeholder = "0 - 300",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then n = math.clamp(n, 0, 300); Settings.FlySpeed = n; flySpdSlider:SetValue(n, true); Hub:SaveConfig() end
@@ -3971,7 +3966,7 @@ do
 	FlySec:AddInput({
 		Title = L("Ввести скорость CFrame Fly", "Enter CFrame Fly Speed"),
 		Placeholder = "5 - 300",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n and n > 0 then n = math.clamp(n, 5, 300); Settings.CFrameFlySpeed = n; cfFlySlider:SetValue(n, true); Hub:SaveConfig() end
@@ -4242,7 +4237,7 @@ do
 	JumpSec:AddInput({
 		Title = L("Ввести силу лягушки", "Enter Frog Power"),
 		Placeholder = "0 - 250",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n then n = math.clamp(n, 0, 250); Settings.FrogPower = n; frogSlider:SetValue(n, true); Hub:SaveConfig() end
@@ -4612,7 +4607,7 @@ do
 	VehSec:AddInput({
 		Title = L("Ввести скорость Vehicle Fly", "Enter Vehicle Fly Speed"),
 		Placeholder = "10 - 300",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n and n > 0 then n = math.clamp(n, 10, 300); Settings.VehicleFlySpeed = n; vfSlider:SetValue(n, true); Hub:SaveConfig() end
@@ -4663,7 +4658,7 @@ do
 	VehSec:AddInput({
 		Title = L("Ввести скорость транспорта", "Enter Vehicle Speed"),
 		Placeholder = "10 - 300",
-		Numeric = true, ClearOnSubmit = true, Favorite = false,
+		Numeric = true, ClearOnSubmit = true,
 		Callback = function(raw)
 			local n = tonumber(raw)
 			if n and n > 0 then n = math.clamp(n, 10, 300); Settings.VehicleSpeed = n; vsSlider:SetValue(n, true); Hub:SaveConfig() end
@@ -4762,21 +4757,20 @@ do
 	WpSec:AddInput({
 		Title = L("Название точки", "Waypoint Name"),
 		Placeholder = L("Пусто = авто", "Empty = auto"),
-		Default = "", Favorite = false,
+		Default = "",
 		Callback = function(raw) wpInputName = tostring(raw or "") end,
 	})
 	local wpDD = WpSec:AddDropdown({
 		Title = L("Сохранённые точки", "Saved Waypoints"),
 		Options = getWpNames(),
 		Default = "",
-		Searchable = true, Favorite = false,
+		Searchable = true,
 		Callback = function(pick)
 			if pick and wpMap[pick] then wpSelected = pick; tpToWp(pick) end
 		end,
 	})
 	WpSec:AddButton({
 		Title = L("Сохранить текущую позицию", "Save Current Position"),
-		Favorite = false,
 		Callback = function()
 			local hrp = Hub.getActiveHRP()
 			if not hrp then notify(L("Ошибка", "Error"), L("Персонаж не найден", "Character not found"), "err"); return end
@@ -4796,7 +4790,6 @@ do
 	})
 	WpSec:AddButton({
 		Title = L("Телепортироваться к выбранной", "Teleport to Selected"),
-		Favorite = false,
 		Callback = function()
 			if not wpSelected or not wpMap[wpSelected] then
 				notify(L("Ошибка", "Error"), L("Сначала выберите точку", "Select a waypoint first"), "err")
@@ -4807,7 +4800,6 @@ do
 	})
 	WpSec:AddButton({
 		Title = L("Удалить выбранную точку", "Delete Selected Waypoint"),
-		Favorite = false,
 		Callback = function()
 			if not wpSelected or not wpMap[wpSelected] then
 				notify(L("Ошибка", "Error"), L("Сначала выберите точку", "Select a waypoint first"), "err")
@@ -4823,7 +4815,6 @@ do
 	})
 	WpSec:AddButton({
 		Title = L("Очистить все точки", "Clear All Waypoints"),
-		Favorite = false,
 		Callback = function()
 			table.clear(wpMap)
 			wpSelected = nil
@@ -4851,7 +4842,6 @@ do
 
 	RecSec:AddButton({
 		Title = L("Начать запись", "Start Recording"),
-		Favorite = false,
 		Callback = function()
 			if playing then return end
 			stopRec()
@@ -4868,7 +4858,6 @@ do
 	})
 	RecSec:AddButton({
 		Title = L("Остановить запись", "Stop Recording"),
-		Favorite = false,
 		Callback = function()
 			stopRec()
 			recPara:SetContent(L("Записано кадров: ", "Frames recorded: ") .. tostring(#recFrames))
@@ -4876,7 +4865,6 @@ do
 	})
 	RecSec:AddButton({
 		Title = L("Воспроизвести (Цикл)", "Play (Loop)"),
-		Favorite = false,
 		Callback = function()
 			if #recFrames == 0 then
 				recPara:SetContent(L("Нет записи!", "No recording!"))
@@ -4903,7 +4891,6 @@ do
 	})
 	RecSec:AddButton({
 		Title = L("Остановить воспроизведение", "Stop Playback"),
-		Favorite = false,
 		Callback = function()
 			stopPlay()
 			recPara:SetContent(L("Остановлено", "Stopped"))
@@ -4924,7 +4911,6 @@ MenuSec:AddDropdown({
 	Title = L("Язык / Language", "Language / Язык"),
 	Options = { "English", "Русский" },
 	Default = Settings.Language,
-	Favorite = false,
 	Callback = function(lang)
 		if lang == "English" or lang == "Русский" then
 			Settings.Language = lang
@@ -4956,7 +4942,6 @@ MenuSec:AddDropdown({
 	Title = L("Цветовая тема", "Color Theme"),
 	Options = MusagetUI.ThemeNames,
 	Default = ui.ThemeName,
-	Favorite = false,
 	Callback = function(themeName)
 		if ui:SetTheme(themeName) then
 			syncColorPickers()
@@ -4968,7 +4953,6 @@ primaryPicker = MenuSec:AddColorPicker({
 	Title = L("Основной цвет (Primary)", "Primary Color"),
 	Default = ui.Palette.Primary,
 	LiveUpdate = true,
-	Favorite = false,
 	Callback = function(col)
 		ui:SetColor("Primary", col)
 		Settings.Colors.Primary = color3ToRgbArr(col)
@@ -4982,7 +4966,6 @@ secondaryPicker = MenuSec:AddColorPicker({
 	Title = L("Доп. цвет (Secondary)", "Secondary Color"),
 	Default = ui.Palette.Secondary,
 	LiveUpdate = true,
-	Favorite = false,
 	Callback = function(col)
 		ui:SetColor("Secondary", col)
 		Settings.Colors.Secondary = color3ToRgbArr(col)
@@ -4996,7 +4979,6 @@ accentPicker = MenuSec:AddColorPicker({
 	Title = L("Акцент (Accent)", "Accent Color"),
 	Default = ui.Palette.Accent,
 	LiveUpdate = true,
-	Favorite = false,
 	Callback = function(col)
 		ui:SetColor("Accent", col)
 		Settings.Colors.Accent = color3ToRgbArr(col)
@@ -5011,7 +4993,6 @@ MenuSec:AddDropdown({
 	Options = MusagetUI.FontNames,
 	Default = ui.FontName,
 	Searchable = true,
-	Favorite = false,
 	Callback = function(fname)
 		if ui:SetFont(fname) then
 			Settings.MenuFont = fname
@@ -5025,7 +5006,6 @@ MenuSec:AddSlider({
 	Min = 0, Max = 80, Step = 5,
 	Default = Settings.Transparency,
 	Suffix = "%",
-	Favorite = false,
 	Callback = function(pct)
 		Settings.Transparency = pct
 		ui:SetTransparency(pct / 100)
@@ -5038,7 +5018,6 @@ MenuSec:AddSlider({
 	Min = 50, Max = 180, Step = 5,
 	Default = Settings.NotifyScale,
 	Suffix = "%",
-	Favorite = false,
 	Callback = function(pct)
 		Settings.NotifyScale = pct
 		ui:SetNotifyScale(pct / 100)
@@ -5049,7 +5028,6 @@ MenuSec:AddSlider({
 MenuSec:AddToggle({
 	Title = L("Плавающий FPS и Пинг", "Floating FPS & Ping"),
 	Default = Settings.FloatingStats == true,
-	Favorite = false,
 	Callback = function(v)
 		Settings.FloatingStats = v == true
 		Hub:SyncFloatingStats()
@@ -5060,7 +5038,6 @@ MenuSec:AddToggle({
 showHotkeysSetToggle = MenuSec:AddToggle({
 	Title = L("Показывать плавающие хоткеи", "Show Floating Hotkeys"),
 	Default = Settings.HideHotkeys ~= true,
-	Favorite = false,
 	Callback = function(v)
 		Settings.HideHotkeys = not (v == true)
 		ui:SetHideHotkeys(Settings.HideHotkeys)
@@ -5073,7 +5050,6 @@ if UserInputService.KeyboardEnabled then
 	local bindBtn = nil
 	bindBtn = MenuSec:AddButton({
 		Title = L("Клавиша меню: ", "Menu Keybind: ") .. formatKeyShort(Settings.MenuKeybind),
-		Favorite = false,
 		Callback = function()
 			bindBtn:SetTitle(L("Клавиша меню: ...", "Menu Keybind: ..."))
 			local prev = ui._listeningBind
@@ -5096,7 +5072,6 @@ end
 
 MenuSec:AddButton({
 	Title = L("Сбросить тему на Darker", "Reset Theme to Darker"),
-	Favorite = false,
 	Callback = function()
 		ui:SetTheme("Darker")
 		Settings.Transparency = 0
@@ -5117,7 +5092,6 @@ local wlAddDD = WlSec:AddDropdown({
 	Options = Hub.Cache.PlayerLabels,
 	Default = "",
 	Searchable = true,
-	Favorite = false,
 	Callback = function(label)
 		selectedWlAdd = type(label) == "string" and (label:match("^@([%w_]+)") or "") or ""
 	end,
@@ -5132,7 +5106,6 @@ end
 
 WlSec:AddButton({
 	Title = L("Добавить в WhiteList", "Add to WhiteList"),
-	Favorite = false,
 	Callback = function()
 		if selectedWlAdd == "" then
 			notify("WhiteList", L("Сначала выберите игрока", "Select a player first"), "warn")
@@ -5154,7 +5127,6 @@ wlRemoveDD = WlSec:AddDropdown({
 	Options = Settings.WhiteList,
 	Default = "",
 	Searchable = true,
-	Favorite = false,
 	Callback = function(name)
 		local idx = table.find(Settings.WhiteList, name)
 		if idx then
@@ -5168,7 +5140,6 @@ wlRemoveDD = WlSec:AddDropdown({
 
 WlSec:AddButton({
 	Title = L("Очистить WhiteList", "Clear WhiteList"),
-	Favorite = false,
 	Callback = function()
 		table.clear(Settings.WhiteList)
 		refreshWlUI()
@@ -5224,30 +5195,25 @@ end
 
 SysSec:AddButton({
 	Title = L("Перезайти", "Rejoin"),
-	Favorite = false,
 	Callback = function()
 		pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
 	end,
 })
 SysSec:AddButton({
 	Title = L("Сменить сервер (Наименьший)", "Server Hop (Lowest)"),
-	Favorite = false,
 	Callback = function() serverHop("Lowest") end,
 })
 SysSec:AddButton({
 	Title = L("Сменить сервер (Наибольший)", "Server Hop (Highest)"),
-	Favorite = false,
 	Callback = function() serverHop("Highest") end,
 })
 SysSec:AddButton({
 	Title = L("Сменить сервер (Случайный)", "Server Hop (Random)"),
-	Favorite = false,
 	Callback = function() serverHop("Random") end,
 })
 
 SysSec:AddButton({
 	Title = L("Экспорт конфига (Base64)", "Export Config (Base64)"),
-	Favorite = false,
 	Callback = function()
 		local okEnc, json = pcall(HttpService.JSONEncode, HttpService, sanitizeExport(Settings, 0))
 		if not okEnc or type(json) ~= "string" then
@@ -5267,7 +5233,6 @@ SysSec:AddInput({
 	Placeholder = L("Вставьте MOPSI1:...", "Paste MOPSI1:..."),
 	Default = "",
 	ClearOnSubmit = true,
-	Favorite = false,
 	Callback = function(raw)
 		local clean = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
 		if clean == "" then return end
@@ -5296,7 +5261,6 @@ SysSec:AddInput({
 
 SysSec:AddButton({
 	Title = L("Сохранить текущие анимации", "Save Current Animations"),
-	Favorite = false,
 	Callback = function()
 		local anim = Hub.Cache.Animate or (Hub.Cache.Character and Hub.Cache.Character:FindFirstChild("Animate"))
 		if not anim then
@@ -5338,7 +5302,6 @@ SysSec:AddButton({
 
 SysSec:AddButton({
 	Title = L("Сбросить настройки", "Reset Settings"),
-	Favorite = false,
 	Callback = function()
 		local removed = false
 		if CAP.hasFS and CAP.hasDel and isfile(CONFIG_FILE) then
@@ -5354,7 +5317,6 @@ SysSec:AddButton({
 
 SysSec:AddButton({
 	Title = L("Выгрузить меню", "Unload Menu"),
-	Favorite = false,
 	Callback = function()
 		ui:OpenConfirm({
 			Title = L("Выгрузка", "Unload"),
