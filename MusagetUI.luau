@@ -382,6 +382,8 @@ function MusagetUI.new(opts)
 		Hotkeys = {},
 		FloatingHotkeys = {},
 		FloatingEnabled = {},
+		DropdownLayout = nil,
+		DropdownFavorites = {},
 		HideHotkeys = opts.HideHotkeys == true,
 		FeatureRegistry = {},
 		FeatureOrder = {},
@@ -391,6 +393,8 @@ function MusagetUI.new(opts)
 		OnHotkeyChange = opts.OnHotkeyChange,
 		OnFloatingHotkeyChange = opts.OnFloatingHotkeyChange,
 		OnFloatingEnabledChange = opts.OnFloatingEnabledChange,
+		OnDropdownLayoutChange = opts.OnDropdownLayoutChange,
+		OnDropdownFavoriteChange = opts.OnDropdownFavoriteChange,
 		OnThemeChange = opts.OnThemeChange,
 		OnFontChange = opts.OnFontChange,
 		_conns = {},
@@ -456,6 +460,31 @@ function MusagetUI.new(opts)
 		for id, en in pairs(opts.FloatingEnabled) do
 			if type(id) == "string" and en == true then
 				lib.FloatingEnabled[id] = true
+			end
+		end
+	end
+
+	if type(opts.DropdownLayout) == "table" then
+		lib.DropdownLayout = {
+			x = tonumber(opts.DropdownLayout.x),
+			y = tonumber(opts.DropdownLayout.y),
+			w = tonumber(opts.DropdownLayout.w),
+			h = tonumber(opts.DropdownLayout.h),
+		}
+	end
+
+	if type(opts.DropdownFavorites) == "table" then
+		for fk, tbl in pairs(opts.DropdownFavorites) do
+			if type(fk) == "string" and type(tbl) == "table" then
+				local bucket = {}
+				for k, v in pairs(tbl) do
+					if type(k) == "string" and v == true then
+						bucket[k] = true
+					elseif type(k) == "number" and type(v) == "string" then
+						bucket[v] = true
+					end
+				end
+				lib.DropdownFavorites[fk] = bucket
 			end
 		end
 	end
@@ -1556,6 +1585,15 @@ function MusagetUI.new(opts)
 		local multi = cfg.Multi == true
 		local selected = cfg.Selected
 		local searchable = cfg.Searchable ~= false and #options > 6
+		local favKey = (type(cfg.FavKey) == "string" and cfg.FavKey ~= "") and cfg.FavKey or nil
+		local favBucket = nil
+		if favKey then
+			favBucket = self.DropdownFavorites[favKey]
+			if type(favBucket) ~= "table" then
+				favBucket = {}
+				self.DropdownFavorites[favKey] = favBucket
+			end
+		end
 
 		local owner = self:_newOwner(nil)
 		self._modalOwner = owner
@@ -1581,7 +1619,10 @@ function MusagetUI.new(opts)
 			ZIndex = 500,
 		}, screenGui)
 		self._modal = backdrop
-		backdrop.MouseButton1Click:Connect(function() self:CloseModal() end)
+		backdrop.MouseButton1Click:Connect(function()
+			if (os.clock() - (self._lastModalDragEnd or 0)) < 0.18 then return end
+			self:CloseModal()
+		end)
 
 		local vp = getViewport()
 		local _, S = getDeviceProfile(vp)
@@ -1592,13 +1633,23 @@ function MusagetUI.new(opts)
 		local ROW_H = sc(25)
 		local ROW_GAP = 2
 		local ROW_STEP = ROW_H + ROW_GAP
-		local w = clamp(sc(310), 240, vp.X - 24)
-		local h = clamp(searchable and sc(340) or (hdrH + sc(18) + math.min(#options, 10) * ROW_STEP), sc(140), vp.Y - 36)
+		local minW = math.min(sc(220), math.max(180, vp.X - 24))
+		local minH = math.min(sc(160), math.max(120, vp.Y - 36))
+		local maxW = math.max(minW, vp.X - 16)
+		local maxH = math.max(minH, vp.Y - 24)
+		local defW = clamp(sc(310), minW, maxW)
+		local defH = clamp(searchable and sc(340) or (hdrH + sc(18) + math.min(#options, 10) * ROW_STEP), minH, maxH)
+
+		local saved = self.DropdownLayout
+		local w = (saved and saved.w) and clamp(round(saved.w), minW, maxW) or defW
+		local h = (saved and saved.h) and clamp(round(saved.h), minH, maxH) or defH
+		local px = (saved and saved.x) and clamp(round(saved.x), 6, math.max(6, vp.X - w - 6)) or math.floor((vp.X - w) * 0.5)
+		local py = (saved and saved.y) and clamp(round(saved.y), 6, math.max(6, vp.Y - h - 6)) or math.floor((vp.Y - h) * 0.5)
 
 		local box = make("Frame", {
 			Size = UDim2.fromOffset(w, h),
-			Position = UDim2.fromScale(0.5, 0.5),
-			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(px, py),
+			AnchorPoint = Vector2.zero,
 			BorderSizePixel = 0,
 			Active = true,
 			ZIndex = 501,
@@ -1606,7 +1657,24 @@ function MusagetUI.new(opts)
 		self:_regTheme(box, "BackgroundColor3", "Primary")
 		self:_regTheme(stroke(box, self.Palette.Accent, 1, 0), "Color", "Accent")
 
-		local hdr = make("Frame", { Size = UDim2.new(1, 0, 0, hdrH), BorderSizePixel = 0, ZIndex = 502 }, box)
+		local function persistLayout()
+			self.DropdownLayout = {
+				x = box.Position.X.Offset,
+				y = box.Position.Y.Offset,
+				w = box.Size.X.Offset,
+				h = box.Size.Y.Offset,
+			}
+			if type(self.OnDropdownLayoutChange) == "function" then
+				pcall(self.OnDropdownLayoutChange, {
+					x = self.DropdownLayout.x,
+					y = self.DropdownLayout.y,
+					w = self.DropdownLayout.w,
+					h = self.DropdownLayout.h,
+				})
+			end
+		end
+
+		local hdr = make("Frame", { Size = UDim2.new(1, 0, 0, hdrH), BorderSizePixel = 0, Active = true, ZIndex = 502 }, box)
 		self:_regTheme(hdr, "BackgroundColor3", "Secondary")
 
 		local titleLbl = make("TextLabel", {
@@ -1629,16 +1697,41 @@ function MusagetUI.new(opts)
 			BackgroundTransparency = 1,
 			Text = "",
 			AutoButtonColor = false,
-			ZIndex = 503,
+			ZIndex = 504,
 		}, hdr)
 		local closeIcon = self:_makeIcon("close", {
 			Size = UDim2.fromOffset(sc(14), sc(14)),
 			Position = UDim2.fromScale(0.5, 0.5),
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			ZIndex = 504,
+			ZIndex = 505,
 		}, closeBtn)
 		self:_regTheme(closeIcon, "ImageColor3", "SubText")
 		closeBtn.MouseButton1Click:Connect(function() self:CloseModal() end)
+
+		hdr.InputBegan:Connect(function(inp)
+			if inp.UserInputState ~= Enum.UserInputState.Begin then return end
+			if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+			local sx, sy = box.Position.X.Offset, box.Position.Y.Offset
+			self:_beginDrag(inp, {
+				deadzone = 4,
+				isModalBar = true,
+				immediate = false,
+				onMove = function(pos, startMouse)
+					if not box.Parent then return end
+					local d = pos - startMouse
+					local v2 = getViewport()
+					local cw, ch = box.Size.X.Offset, box.Size.Y.Offset
+					local nx = clamp(round(sx + d.X), 6, math.max(6, v2.X - cw - 6))
+					local ny = clamp(round(sy + d.Y), 6, math.max(6, v2.Y - ch - 6))
+					box.Position = UDim2.fromOffset(nx, ny)
+				end,
+				onEnd = function(_, started)
+					if started and box.Parent then
+						persistLayout()
+					end
+				end,
+			})
+		end)
 
 		local topY = hdrH + sc(6)
 		local searchBox = nil
@@ -1663,8 +1756,9 @@ function MusagetUI.new(opts)
 			topY = topY + sbH + 6
 		end
 
+		local listBottomPad = sc(14)
 		local listFrame = make("ScrollingFrame", {
-			Size = UDim2.new(1, -16, 1, -(topY + 8)),
+			Size = UDim2.new(1, -16, 1, -(topY + listBottomPad)),
 			Position = UDim2.fromOffset(8, topY),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
@@ -1675,110 +1769,209 @@ function MusagetUI.new(opts)
 		}, box)
 		self:_regTheme(listFrame, "ScrollBarImageColor3", "Accent")
 
-		local listH = math.max(ROW_STEP, h - (topY + 8))
-		local maxVisRows = math.max(1, math.ceil(listH / ROW_STEP) + 2)
 		local filteredIdx = {}
 		local pool = {}
+		local starW = favKey and sc(24) or 0
+		local filterRows -- forward decl
 
 		local function isSelected(val)
 			if multi and type(selected) == "table" then return selected[val] == true end
 			return selected == val
 		end
 
-		local function stylePoolRow(entry, active)
-			entry.btn.BackgroundColor3 = active and self.Palette.Accent or self.Palette.Secondary
+		local function stylePoolRow(entry, active, isFav)
+			entry.row.BackgroundColor3 = active and self.Palette.Accent or self.Palette.Secondary
 			entry.btn.TextColor3 = active and self.Palette.AccentText or self.Palette.Text
+			if entry.starImg then
+				if isFav then
+					entry.starImg.ImageColor3 = active and self.Palette.AccentText or self.Palette.Accent
+					entry.starImg.ImageTransparency = 0
+				else
+					entry.starImg.ImageColor3 = active and self.Palette.AccentText or self.Palette.SubText
+					entry.starImg.ImageTransparency = 0.45
+				end
+			end
 		end
 
-		for slot = 1, maxVisRows do
-			local btn = make("TextButton", {
-				Size = UDim2.new(1, -4, 0, ROW_H),
-				BorderSizePixel = 0,
-				Text = "",
-				TextSize = scT(12),
-				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
-				AutoButtonColor = false,
-				Visible = false,
-				ZIndex = 503,
-			}, listFrame)
-			btn.Font = self.Font
-			local entry = { btn = btn, optIdx = 0 }
-			pool[slot] = entry
-			btn.MouseButton1Click:Connect(function()
-				local item = options[entry.optIdx]
-				if item == nil then return end
-				if multi then
-					if type(selected) ~= "table" then selected = {} end
-					selected[item] = not selected[item] or nil
-					stylePoolRow(entry, selected[item] == true)
-					if cfg.OnSelect then pcall(cfg.OnSelect, selected) end
-				else
-					selected = item
-					if cfg.OnSelect then pcall(cfg.OnSelect, item) end
-					self:CloseModal()
+		local function ensurePoolSize(targetCount)
+			for slot = #pool + 1, targetCount do
+				local row = make("Frame", {
+					Size = UDim2.new(1, -4, 0, ROW_H),
+					BorderSizePixel = 0,
+					Visible = false,
+					ZIndex = 503,
+				}, listFrame)
+				local btn = make("TextButton", {
+					Size = UDim2.new(1, -starW, 1, 0),
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					Text = "",
+					TextSize = scT(12),
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					AutoButtonColor = false,
+					ZIndex = 504,
+				}, row)
+				btn.Font = self.Font
+				local starBtn, starImg = nil, nil
+				local entry = { row = row, btn = btn, starImg = nil, optIdx = 0 }
+				if favKey then
+					starBtn = make("TextButton", {
+						Size = UDim2.fromOffset(starW, ROW_H),
+						Position = UDim2.new(1, -starW, 0, 0),
+						BackgroundTransparency = 1,
+						BorderSizePixel = 0,
+						Text = "",
+						AutoButtonColor = false,
+						ZIndex = 505,
+					}, row)
+					starImg = self:_makeIcon("star", {
+						Size = UDim2.fromOffset(sc(13), sc(13)),
+						Position = UDim2.fromScale(0.5, 0.5),
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						ZIndex = 506,
+					}, starBtn)
+					entry.starImg = starImg
+					starBtn.MouseButton1Click:Connect(function()
+						local lbl = labels[entry.optIdx]
+						if not lbl or entry.optIdx == 0 then return end
+						if favBucket[lbl] then
+							favBucket[lbl] = nil
+						else
+							favBucket[lbl] = true
+						end
+						if type(self.OnDropdownFavoriteChange) == "function" then
+							pcall(self.OnDropdownFavoriteChange, favKey, favBucket, self.DropdownFavorites)
+						end
+						filterRows(searchBox and searchBox.Text or "", true)
+					end)
 				end
-			end)
+				pool[slot] = entry
+				btn.MouseButton1Click:Connect(function()
+					local item = options[entry.optIdx]
+					if item == nil then return end
+					if multi then
+						if type(selected) ~= "table" then selected = {} end
+						selected[item] = not selected[item] or nil
+						stylePoolRow(entry, selected[item] == true, favBucket and favBucket[labels[entry.optIdx]] == true)
+						if cfg.OnSelect then pcall(cfg.OnSelect, selected) end
+					else
+						selected = item
+						if cfg.OnSelect then pcall(cfg.OnSelect, item) end
+						self:CloseModal()
+					end
+				end)
+			end
 		end
 
 		local lastFirst = -1
 		local function renderVisible(force)
+			local listH = math.max(ROW_STEP, box.Size.Y.Offset - (topY + listBottomPad))
+			local needSlots = math.max(1, math.ceil(listH / ROW_STEP) + 2)
+			if needSlots > #pool then ensurePoolSize(needSlots) end
 			local cp = listFrame.CanvasPosition
 			local cy = cp and cp.Y or 0
 			local first = math.max(1, math.floor(cy / ROW_STEP))
 			if not force and first == lastFirst then return end
 			lastFirst = first
 			local total = #filteredIdx
-			for slot = 1, maxVisRows do
+			for slot = 1, #pool do
 				local fi = first + slot - 1
 				local entry = pool[slot]
-				if fi <= total then
+				if slot <= needSlots and fi <= total then
 					local optIdx = filteredIdx[fi]
+					local lbl = labels[optIdx]
 					entry.optIdx = optIdx
-					entry.btn.Text = "  " .. labels[optIdx]
-					entry.btn.Position = UDim2.fromOffset(0, (fi - 1) * ROW_STEP)
-					entry.btn.Visible = true
-					stylePoolRow(entry, isSelected(options[optIdx]))
+					entry.btn.Text = "  " .. lbl
+					entry.row.Position = UDim2.fromOffset(0, (fi - 1) * ROW_STEP)
+					entry.row.Visible = true
+					stylePoolRow(entry, isSelected(options[optIdx]), favBucket and favBucket[lbl] == true)
 				else
 					entry.optIdx = 0
-					entry.btn.Visible = false
+					entry.row.Visible = false
 				end
 			end
 		end
 
-		local prevQuery = ""
-		local prevFiltered = {}
-		local function filterRows(query)
+		filterRows = function(query, keepScroll)
 			local q = type(query) == "string" and query:lower() or ""
-			if q ~= "" and prevQuery ~= "" and q:sub(1, #prevQuery) == prevQuery then
-				local nextIdx = {}
-				for i = 1, #prevFiltered do
-					local optIdx = prevFiltered[i]
-					if lowers[optIdx]:find(q, 1, true) then
-						table.insert(nextIdx, optIdx)
+			local favList, restList = {}, {}
+			for i = 1, #options do
+				if q == "" or lowers[i]:find(q, 1, true) then
+					if favBucket and favBucket[labels[i]] then
+						table.insert(favList, i)
+					else
+						table.insert(restList, i)
 					end
 				end
-				filteredIdx = nextIdx
-			else
-				local nextIdx = {}
-				for i = 1, #options do
-					if q == "" or lowers[i]:find(q, 1, true) then
-						table.insert(nextIdx, i)
-					end
-				end
-				filteredIdx = nextIdx
 			end
-			prevQuery = q
-			prevFiltered = filteredIdx
+			if #favList > 0 then
+				for i = 1, #restList do
+					table.insert(favList, restList[i])
+				end
+				filteredIdx = favList
+			else
+				filteredIdx = restList
+			end
 			listFrame.CanvasSize = UDim2.fromOffset(0, #filteredIdx * ROW_STEP)
-			listFrame.CanvasPosition = Vector2.new(0, 0)
+			if not keepScroll then
+				listFrame.CanvasPosition = Vector2.new(0, 0)
+			end
 			renderVisible(true)
 		end
+
+		-- Corner resize handle (bottom-right)
+		local resizeBtn = make("TextButton", {
+			Name = "ResizeHandle",
+			Size = UDim2.fromOffset(sc(18), sc(18)),
+			Position = UDim2.fromScale(1, 1),
+			AnchorPoint = Vector2.new(1, 1),
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
+			ZIndex = 508,
+		}, box)
+		for _, spec in ipairs({ { 10, -5, -5 }, { 5, -3, -3 } }) do
+			local grip = make("Frame", {
+				Size = UDim2.fromOffset(sc(spec[1]), 1.5),
+				Position = UDim2.new(1, -sc(-spec[2]), 1, -sc(-spec[3])),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Rotation = -45,
+				BorderSizePixel = 0,
+				Active = false,
+				ZIndex = 509,
+			}, resizeBtn)
+			self:_regTheme(grip, "BackgroundColor3", "SubText")
+		end
+		resizeBtn.InputBegan:Connect(function(inp)
+			if inp.UserInputState ~= Enum.UserInputState.Begin then return end
+			if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+			local sw, sh = box.Size.X.Offset, box.Size.Y.Offset
+			self:_beginDrag(inp, {
+				deadzone = 3,
+				isModalBar = true,
+				immediate = false,
+				onMove = function(pos, startMouse)
+					if not box.Parent then return end
+					local d = pos - startMouse
+					local v2 = getViewport()
+					local nw = clamp(round(sw + d.X), minW, math.max(minW, v2.X - box.Position.X.Offset - 6))
+					local nh = clamp(round(sh + d.Y), minH, math.max(minH, v2.Y - box.Position.Y.Offset - 6))
+					box.Size = UDim2.fromOffset(nw, nh)
+					renderVisible(true)
+				end,
+				onEnd = function(_, started)
+					if started and box.Parent then
+						persistLayout()
+					end
+				end,
+			})
+		end)
 
 		listFrame:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
 			renderVisible(false)
 		end)
-		filterRows("")
+		filterRows("", false)
 		if searchBox then
 			local searchToken = 0
 			searchBox:GetPropertyChangedSignal("Text"):Connect(function()
@@ -1786,7 +1979,7 @@ function MusagetUI.new(opts)
 				local myTok = searchToken
 				task.delay(0.05, function()
 					if myTok == searchToken and searchBox.Parent then
-						filterRows(searchBox.Text)
+						filterRows(searchBox.Text, false)
 					end
 				end)
 			end)
@@ -2413,6 +2606,7 @@ function MusagetUI.new(opts)
 								Selected = meta.getValue and meta.getValue() or nil,
 								Searchable = meta.cfg and meta.cfg.Searchable,
 								SearchPlaceholder = meta.cfg and meta.cfg.SearchPlaceholder,
+								FavKey = meta.cfg and meta.cfg.FavKey,
 								OnSelect = function(picked)
 									if meta.setValue then meta.setValue(picked) end
 									applyVisual()
@@ -2668,7 +2862,9 @@ function MusagetUI.new(opts)
 		elseif kind == "Dropdown" then
 			self._favControls[mid] = self._favSection:_addMirrorControl("Dropdown", {
 				Title = meta.title, Options = meta.cfg.Options, Multi = meta.cfg.Multi,
-				Searchable = meta.cfg.Searchable, Default = meta.getValue and meta.getValue() or meta.cfg.Default,
+				Searchable = meta.cfg.Searchable, SearchPlaceholder = meta.cfg.SearchPlaceholder,
+				FavKey = meta.cfg.FavKey,
+				Default = meta.getValue and meta.getValue() or meta.cfg.Default,
 				_favRemoveId = mid,
 				Callback = function(v) if meta.setValue then meta.setValue(v) end end,
 			})
@@ -2794,6 +2990,7 @@ function MusagetUI.new(opts)
 							Selected = meta.getValue and meta.getValue() or nil,
 							Searchable = meta.cfg and meta.cfg.Searchable,
 							SearchPlaceholder = meta.cfg and meta.cfg.SearchPlaceholder,
+							FavKey = meta.cfg and meta.cfg.FavKey,
 							OnSelect = function(picked) if meta.setValue then meta.setValue(picked) end end,
 						})
 					elseif meta.kind == "ColorPicker" then
@@ -4302,6 +4499,7 @@ function MusagetUI.new(opts)
 							lib:_openDropdownPicker({
 								Title = eTitle, Options = options, Multi = multi, Selected = val,
 								Searchable = ecfg.Searchable, SearchPlaceholder = ecfg.SearchPlaceholder,
+								FavKey = ecfg.FavKey,
 								OnSelect = function(picked) setVal(picked, false) end,
 							})
 						end)

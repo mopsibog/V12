@@ -478,9 +478,29 @@ local function captureOriginals()
 			end
 			return nil
 		end
+		local function grabWeight(childName)
+			local folder = anim:FindFirstChild("idle")
+			local obj = folder and folder:FindFirstChild(childName)
+			local wt = obj and obj:FindFirstChild("Weight")
+			return wt and tonumber(wt.Value) or nil
+		end
+		local function grabList(path)
+			local folder = anim:FindFirstChild(path)
+			if not folder then return nil end
+			local map = {}
+			local chs = folder:GetChildren()
+			for i = 1, #chs do
+				if chs[i]:IsA("Animation") then
+					map[chs[i].Name] = chs[i].AnimationId
+				end
+			end
+			return next(map) ~= nil and map or nil
+		end
 		Hub.Cache.OrigAnims = {
 			idle1 = grab("idle", "Animation1"),
 			idle2 = grab("idle", "Animation2"),
+			idle1Weight = grabWeight("Animation1"),
+			idle2Weight = grabWeight("Animation2"),
 			pose = grab("pose"),
 			walk = grab("walk"),
 			run = grab("run"),
@@ -489,6 +509,14 @@ local function captureOriginals()
 			fall = grab("fall"),
 			swim = grab("swim"),
 			swimidle = grab("swimidle"),
+			wave = grab("wave"),
+			laugh = grab("laugh"),
+			cheer = grab("cheer"),
+			point = grab("point"),
+			sit = grab("sit"),
+			dance = grabList("dance"),
+			dance2 = grabList("dance2"),
+			dance3 = grabList("dance3"),
 		}
 	end
 end
@@ -642,9 +670,10 @@ local DEFAULT_SETTINGS = {
 	Hotkeys = {},
 	FloatingHotkeys = {},
 	FloatingEnabled = {},
+	DropdownLayout = nil,
 	WhiteList = {},
 	Waypoints = {},
-	AnimFavorites = { Emotes = {}, AnimPacks = {} },
+	AnimFavorites = { Emotes = {}, AnimPacks = {}, Sky = {} },
 	-- Trolling
 	TargetHighlight = true,
 	TargetHighlightColor = { 255, 215, 0 },
@@ -1020,6 +1049,8 @@ local ui = MusagetUI.new({
 	Hotkeys = Settings.Hotkeys,
 	FloatingHotkeys = Settings.FloatingHotkeys,
 	FloatingEnabled = Settings.FloatingEnabled,
+	DropdownLayout = Settings.DropdownLayout,
+	DropdownFavorites = Settings.AnimFavorites,
 	OnFavoriteChange = function(favs)
 		Settings.Favorites = favs
 		Hub:SaveConfig()
@@ -1034,6 +1065,14 @@ local ui = MusagetUI.new({
 	end,
 	OnFloatingEnabledChange = function(fe)
 		Settings.FloatingEnabled = fe
+		Hub:SaveConfig()
+	end,
+	OnDropdownLayoutChange = function(layout)
+		Settings.DropdownLayout = layout
+		Hub:SaveConfig()
+	end,
+	OnDropdownFavoriteChange = function(_, _, allFavs)
+		Settings.AnimFavorites = allFavs
 		Hub:SaveConfig()
 	end,
 })
@@ -1105,6 +1144,67 @@ function Hub:Unload()
 			if orig and orig.HipHeight ~= nil then hum.HipHeight = orig.HipHeight end
 			hum.PlatformStand = false
 			hum.AutoRotate = true
+		end
+		-- Synchronously restore original animations & speed on unload
+		if ch then
+			local oa = Hub.Cache.OrigAnims
+			local animate = ch:FindFirstChild("Animate")
+			local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum) or nil
+			if animate then animate.Disabled = true end
+			if animator then
+				pcall(function()
+					local tracks = animator:GetPlayingAnimationTracks()
+					for i = 1, #tracks do
+						pcall(function() tracks[i]:AdjustSpeed(1) end)
+						pcall(function() tracks[i]:Stop(0) end)
+					end
+				end)
+			end
+			if animate and oa and next(oa) ~= nil then
+				local function put(folderName, childName, val)
+					if type(val) ~= "string" then return end
+					local folder = animate:FindFirstChild(folderName)
+					local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
+					if obj and obj:IsA("Animation") then obj.AnimationId = val end
+				end
+				local function putList(folderName, map)
+					if type(map) ~= "table" then return end
+					local folder = animate:FindFirstChild(folderName)
+					if not folder then return end
+					for name, aid in pairs(map) do
+						local obj = folder:FindFirstChild(name)
+						if obj and obj:IsA("Animation") then obj.AnimationId = aid end
+					end
+				end
+				put("idle", "Animation1", oa.idle1)
+				put("idle", "Animation2", oa.idle2)
+				local idleFolder = animate:FindFirstChild("idle")
+				if idleFolder then
+					local a1 = idleFolder:FindFirstChild("Animation1")
+					local w1 = a1 and a1:FindFirstChild("Weight")
+					if w1 and oa.idle1Weight ~= nil then w1.Value = oa.idle1Weight end
+					local a2 = idleFolder:FindFirstChild("Animation2")
+					local w2 = a2 and a2:FindFirstChild("Weight")
+					if w2 and oa.idle2Weight ~= nil then w2.Value = oa.idle2Weight end
+				end
+				put("pose", nil, oa.pose)
+				put("walk", nil, oa.walk)
+				put("run", nil, oa.run)
+				put("jump", nil, oa.jump)
+				put("climb", nil, oa.climb)
+				put("fall", nil, oa.fall)
+				put("swim", nil, oa.swim)
+				put("swimidle", nil, oa.swimidle)
+				put("wave", nil, oa.wave)
+				put("laugh", nil, oa.laugh)
+				put("cheer", nil, oa.cheer)
+				put("point", nil, oa.point)
+				put("sit", nil, oa.sit)
+				putList("dance", oa.dance)
+				putList("dance2", oa.dance2)
+				putList("dance3", oa.dance3)
+			end
+			if animate then animate.Disabled = false end
 		end
 	end)
 
@@ -3497,6 +3597,7 @@ do
 		Options = SKY_OPTIONS,
 		Default = Settings.SkyType or "Sunset",
 		Searchable = true,
+		FavKey = "Sky",
 		Callback = function(pick)
 			if pick and (SKYBOXES[pick] or SKY_MODEL_IDS[pick] or pick == "Custom ID") then
 				Settings.SkyType = pick
@@ -5405,12 +5506,15 @@ do
 	end
 
 	local activeEmoteTrack = nil
+	local activeAnimObj = nil
 	local activePoseName = nil
 	local poseGen = 0
 	local poseJob = nil
 	local moveWatchJob = nil
 	local randomAnimJob = nil
 	local randomIdleJob = nil
+	local animSpeedConn = nil
+	local animSpeedAnimator = nil
 	local refreshGen = 0
 	local hipModified = false
 	local savedHipHeight = 2.0
@@ -5418,6 +5522,49 @@ do
 	local animInfoPara = nil
 	local randomAnimToggle = nil
 	local randomIdleToggle = nil
+
+	local function disconnectAnimSpeedHook()
+		if animSpeedConn then
+			pcall(function() animSpeedConn:Disconnect() end)
+			animSpeedConn = nil
+		end
+		animSpeedAnimator = nil
+	end
+
+	local function syncAnimSpeedHook()
+		local spd = tonumber(Settings.AnimationSpeed)
+		if spd == nil then spd = 1 end
+		if Hub.Unloaded or spd == 1 then
+			disconnectAnimSpeedHook()
+			return
+		end
+		local _, _, _, animator = getCharAnimRefs()
+		if not animator then
+			disconnectAnimSpeedHook()
+			return
+		end
+		if animSpeedConn and animSpeedAnimator == animator then return end
+		disconnectAnimSpeedHook()
+		local ok, conn = pcall(function()
+			return animator.AnimationPlayed:Connect(function(track)
+				if Hub.Unloaded or activePoseName then return end
+				local curSpd = tonumber(Settings.AnimationSpeed) or 1
+				if curSpd == 1 then return end
+				pcall(function() track:AdjustSpeed(curSpd) end)
+				task.defer(function()
+					if not Hub.Unloaded and not activePoseName and track then
+						local s2 = tonumber(Settings.AnimationSpeed) or 1
+						if s2 ~= 1 then pcall(function() track:AdjustSpeed(s2) end) end
+					end
+				end)
+			end)
+		end)
+		if ok and conn then
+			animSpeedConn = conn
+			animSpeedAnimator = animator
+		end
+	end
+	CoreScope:addFn(disconnectAnimSpeedHook)
 
 	local function stopMoveWatch()
 		if moveWatchJob then
@@ -5467,6 +5614,11 @@ do
 			activeEmoteTrack = nil
 			pcall(function() tr:Stop(0) end)
 			pcall(function() tr:Destroy() end)
+		end
+		if activeAnimObj then
+			local ao = activeAnimObj
+			activeAnimObj = nil
+			pcall(function() ao:Destroy() end)
 		end
 		if reEnableAnimate then
 			local _, _, animate = getCharAnimRefs()
@@ -5664,14 +5816,23 @@ do
 		if not animate then return end
 		local oa = Hub.Cache.OrigAnims or {}
 		local function put(folderName, childName, val)
+			if type(val) ~= "string" then return end
 			local folder = animate:FindFirstChild(folderName)
 			local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
-			if obj and obj:IsA("Animation") then
-				obj.AnimationId = type(val) == "string" and val or ""
+			if obj and obj:IsA("Animation") then obj.AnimationId = val end
+		end
+		local function putList(folderName, map)
+			if type(map) ~= "table" then return end
+			local folder = animate:FindFirstChild(folderName)
+			if not folder then return end
+			for name, aid in pairs(map) do
+				local obj = folder:FindFirstChild(name)
+				if obj and obj:IsA("Animation") then obj.AnimationId = aid end
 			end
 		end
 		put("idle", "Animation1", oa.idle1)
 		put("idle", "Animation2", oa.idle2)
+		setIdleWeights(animate, oa.idle1Weight or 9, oa.idle2Weight or 1)
 		put("pose", nil, oa.pose)
 		put("walk", nil, oa.walk)
 		put("run", nil, oa.run)
@@ -5680,6 +5841,14 @@ do
 		put("fall", nil, oa.fall)
 		put("swim", nil, oa.swim)
 		put("swimidle", nil, oa.swimidle)
+		put("wave", nil, oa.wave)
+		put("laugh", nil, oa.laugh)
+		put("cheer", nil, oa.cheer)
+		put("point", nil, oa.point)
+		put("sit", nil, oa.sit)
+		putList("dance", oa.dance)
+		putList("dance2", oa.dance2)
+		putList("dance3", oa.dance3)
 		refreshAnimate(1)
 	end
 
@@ -5711,23 +5880,29 @@ do
 			stopActivePose(true)
 		end
 		stopEmoteTrack(false)
-		stopAllTracks(animator)
-		local track = nil
-		local ok = pcall(function()
-			local anim = Instance.new("Animation")
-			anim.AnimationId = asset
-			track = animator:LoadAnimation(anim)
-			anim:Destroy()
-			track.Priority = Enum.AnimationPriority.Idle
-			track.Looped = true
-			track:Play(0)
-			track:AdjustSpeed(isPose and 1 or (Settings.AnimationSpeed or 1))
-		end)
-		if not ok or not track then return nil end
-		activeEmoteTrack = track
+		-- Disable Animate BEFORE stopping tracks so it can't inject a default idle/walk track in between
 		if animate and not animate.Disabled then
 			animate.Disabled = true
 		end
+		stopAllTracks(animator)
+		local track = nil
+		local animObj = nil
+		local ok = pcall(function()
+			animObj = Instance.new("Animation")
+			animObj.AnimationId = asset
+			track = animator:LoadAnimation(animObj)
+			track.Priority = Enum.AnimationPriority.Action
+			track.Looped = true
+			track:Play(0, 1, isPose and 1 or (Settings.AnimationSpeed or 1))
+			track:AdjustSpeed(isPose and 1 or (Settings.AnimationSpeed or 1))
+		end)
+		if not ok or not track then
+			if animObj then pcall(function() animObj:Destroy() end) end
+			if animate and animate.Disabled then animate.Disabled = false end
+			return nil
+		end
+		activeAnimObj = animObj
+		activeEmoteTrack = track
 		if emoteFeat then emoteFeat.active = true end
 		if not isPose then
 			startMoveWatchIfNeeded()
@@ -5758,20 +5933,35 @@ do
 	end
 
 	local function setTrackPct(track, pct, spd)
-		if not track then return end
+		if not track then return false end
+		local applied = false
 		pcall(function()
-			if pct ~= nil and track.Length and track.Length > 0 then
-				track.TimePosition = (pct / 100) * track.Length
+			if pct ~= nil then
+				if track.Length and track.Length > 0 then
+					track.TimePosition = (pct / 100) * track.Length
+					applied = true
+				else
+					return -- wait until asset finishes loading before freezing speed!
+				end
+			else
+				applied = true
 			end
 			if spd ~= nil then
 				track:AdjustSpeed(spd)
 			end
 		end)
+		return applied
 	end
 
 	table.insert(Hub._charListeners, function()
 		if Hub.Unloaded then return end
 		activeEmoteTrack = nil
+		disconnectAnimSpeedHook()
+		if activeAnimObj then
+			local ao = activeAnimObj
+			activeAnimObj = nil
+			pcall(function() ao:Destroy() end)
+		end
 		stopMoveWatch()
 		if activePoseName then
 			stopActivePose(true)
@@ -5781,13 +5971,25 @@ do
 		if emoteFeat then emoteFeat.active = false end
 		if Settings.SelectedAnimation ~= "" then
 			task.delay(0.25, function()
-				if not Hub.Unloaded then applySavedSelection() end
+				if not Hub.Unloaded then
+					applySavedSelection()
+					syncAnimSpeedHook()
+				end
+			end)
+		elseif (tonumber(Settings.AnimationSpeed) or 1) ~= 1 then
+			task.delay(0.15, function()
+				if not Hub.Unloaded then syncAnimSpeedHook() end
 			end)
 		end
 		updateInfo()
 	end)
 
-	-- Auto-apply saved animation pack on load (safe, non-blocking)
+	-- Auto-apply saved animation pack / speed hook on load (safe, non-blocking)
+	if (tonumber(Settings.AnimationSpeed) or 1) ~= 1 then
+		task.defer(function()
+			if not Hub.Unloaded then syncAnimSpeedHook() end
+		end)
+	end
 	if Settings.SelectedAnimation ~= "" and isR15() then
 		task.defer(function()
 			if not Hub.Unloaded then applySavedSelection() end
@@ -5811,6 +6013,7 @@ do
 			Title = L("Эмоции (R15)", "Emotes (R15)"),
 			Options = EMOTE_NAMES,
 			Searchable = true,
+			FavKey = "Emotes",
 			SearchPlaceholder = L("Поиск эмоции...", "Search emote..."),
 			Default = Settings.LastEmote ~= "" and Settings.LastEmote or nil,
 			Callback = function(name)
@@ -5839,6 +6042,7 @@ do
 			Title = L("Выбрать анимацию", "Select Animation Pack"),
 			Options = PACK_NAMES,
 			Searchable = true,
+			FavKey = "AnimPacks",
 			SearchPlaceholder = L("Поиск пака...", "Search pack..."),
 			Default = ANIM_PACKS[Settings.SelectedAnimation] and Settings.SelectedAnimation or nil,
 			Callback = function(name)
@@ -5935,6 +6139,7 @@ do
 				Settings.SelectedAnimation = ""
 				Settings.LastEmote = ""
 				Settings.AnimationSpeed = 1
+				disconnectAnimSpeedHook()
 				Settings.CustomAnim = deepCopy(DEFAULT_SETTINGS.CustomAnim)
 				Hub:SaveConfig()
 				restoreOriginalAnims()
@@ -5951,6 +6156,7 @@ do
 			Default = math.clamp(tonumber(Settings.AnimationSpeed) or 1, 0, 20),
 			Callback = function(v)
 				Settings.AnimationSpeed = v
+				syncAnimSpeedHook()
 				local _, _, _, animator = getCharAnimRefs()
 				if activeEmoteTrack and not activePoseName then
 					pcall(function() activeEmoteTrack:AdjustSpeed(v) end)
@@ -5970,6 +6176,7 @@ do
 				local n = tonumber(val)
 				if not n then return end
 				Settings.AnimationSpeed = n
+				syncAnimSpeedHook()
 				if animSpeedSlider then
 					animSpeedSlider:SetValue(math.clamp(n, 0, 20), true)
 				end
@@ -6035,11 +6242,13 @@ do
 							end
 						end
 						updateInfo()
-						task.delay(0.15, function()
-							if Hub.Unloaded or myGen ~= poseGen or activePoseName ~= p.name then return end
-							setTrackPct(activeEmoteTrack, p.pct, p.spd)
-						end)
-						local lastLoop = os.clock()
+						-- Wait until the animation asset actually loads (track.Length > 0) before seeking & freezing
+						local poseApplied = false
+						local poseStart = os.clock()
+						local lastLoop = poseStart
+						if setTrackPct(activeEmoteTrack, p.pct, p.spd) then
+							poseApplied = true
+						end
 						poseJob = Scheduler:bind("Heartbeat", "anim_pose", function()
 							if Hub.Unloaded or myGen ~= poseGen or activePoseName ~= p.name then
 								stopPoseJob()
@@ -6049,14 +6258,27 @@ do
 							if hum and hum.Sit then
 								hum.Sit = false
 							end
-							if p.loopPct and activeEmoteTrack then
+							local tr = activeEmoteTrack
+							if not tr then return end
+							if not poseApplied then
+								if setTrackPct(tr, p.pct, p.spd) then
+									poseApplied = true
+									lastLoop = os.clock()
+								elseif os.clock() - poseStart > 6 then
+									-- Fallback timeout so we never poll forever on broken IDs
+									poseApplied = true
+									pcall(function()
+										if p.spd ~= nil then tr:AdjustSpeed(p.spd) end
+									end)
+								end
+							elseif p.loopPct then
 								local now = os.clock()
 								if now - lastLoop >= (p.loopInterval or 6) then
 									lastLoop = now
-									setTrackPct(activeEmoteTrack, p.loopPct, nil)
+									setTrackPct(tr, p.loopPct, nil)
 								end
 							end
-						end, 4)
+						end, 15)
 					else
 						if activePoseName == p.name then
 							stopActivePose(false)
@@ -6199,6 +6421,7 @@ do
 				Title = ps.title,
 				Options = PACK_NAMES,
 				Searchable = true,
+				FavKey = "AnimPacks",
 				SearchPlaceholder = L("Поиск пака...", "Search pack..."),
 				Callback = function(packName)
 					local pack = packName and ANIM_PACKS[packName]
