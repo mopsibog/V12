@@ -15,9 +15,29 @@ local UserInputService = game:GetService("UserInputService")
 local TextService = game:GetService("TextService")
 
 local MusagetUI = {
-	Version = "1.2",
+	Version = "1.3",
 	Name = "Musaget Ui",
 }
+
+local function getRegistryEnv()
+	if type(getgenv) == "function" then
+		local ok, env = pcall(getgenv)
+		if ok and type(env) == "table" then return env end
+	end
+	return _G
+end
+
+local REGISTRY_KEY = "__MUSAGET_UI_INSTANCES__"
+
+local function getInstanceRegistry()
+	local env = getRegistryEnv()
+	local reg = env[REGISTRY_KEY]
+	if type(reg) ~= "table" then
+		reg = {}
+		env[REGISTRY_KEY] = reg
+	end
+	return reg
+end
 
 -- ============================================================================
 -- Utilities & Color Math
@@ -126,25 +146,58 @@ local function stroke(parent, color, thickness, transparency)
 	}, parent)
 end
 
+local _textHCache = {}
+local _textHCount = 0
+local _textWCache = {}
+local _textWCount = 0
+local TEXT_CACHE_LIMIT = 2048
+
 local function measureTextH(text, size, font, width)
 	if not text or text == "" then return 14 end
+	local w = math.max(40, math.floor(width))
+	local key = tostring(font) .. "|" .. tostring(size) .. "|" .. tostring(w) .. "|" .. text
+	local cached = _textHCache[key]
+	if cached then return cached end
+	local h
 	local ok, bounds = pcall(function()
-		return TextService:GetTextSize(text, size, font, Vector2.new(math.max(40, width), 2000))
+		return TextService:GetTextSize(text, size, font, Vector2.new(w, 2000))
 	end)
 	if ok and bounds then
-		return math.max(14, math.ceil(bounds.Y))
+		h = math.max(14, math.ceil(bounds.Y))
+	else
+		local approxLines = math.max(1, math.ceil(#text * (size * 0.55) / w))
+		h = approxLines * (size + 3)
 	end
-	local approxLines = math.max(1, math.ceil(#text * (size * 0.55) / math.max(40, width)))
-	return approxLines * (size + 3)
+	if _textHCount >= TEXT_CACHE_LIMIT then
+		table.clear(_textHCache)
+		_textHCount = 0
+	end
+	_textHCache[key] = h
+	_textHCount = _textHCount + 1
+	return h
 end
 
 local function measureTextW(text, size, font)
 	if not text or text == "" then return 0 end
+	local key = tostring(font) .. "|" .. tostring(size) .. "|" .. text
+	local cached = _textWCache[key]
+	if cached then return cached end
+	local w
 	local ok, bounds = pcall(function()
 		return TextService:GetTextSize(text, size, font, Vector2.new(1000, 100))
 	end)
-	if ok and bounds then return math.ceil(bounds.X) end
-	return math.ceil(#text * size * 0.58)
+	if ok and bounds then
+		w = math.ceil(bounds.X)
+	else
+		w = math.ceil(#text * size * 0.58)
+	end
+	if _textWCount >= TEXT_CACHE_LIMIT then
+		table.clear(_textWCache)
+		_textWCount = 0
+	end
+	_textWCache[key] = w
+	_textWCount = _textWCount + 1
+	return w
 end
 
 local function getViewport()
@@ -312,9 +365,19 @@ function MusagetUI.new(opts)
 
 	local parent = resolveGuiParent()
 	local guiName = opts.GuiName or "MusagetUI_Root"
+	local instRegistry = getInstanceRegistry()
+	local previousLib = instRegistry[guiName]
+	if previousLib and previousLib ~= lib and type(previousLib.Destroy) == "function" then
+		pcall(previousLib.Destroy, previousLib)
+	end
+	instRegistry[guiName] = lib
+	lib._guiName = guiName
+
 	if parent then
 		local old = parent:FindFirstChild(guiName)
 		if old then pcall(function() old:Destroy() end) end
+		local oldHk = parent:FindFirstChild(guiName .. "_Hotkeys")
+		if oldHk then pcall(function() oldHk:Destroy() end) end
 	end
 
 	local screenGui = make("ScreenGui", {
@@ -525,33 +588,47 @@ function MusagetUI.new(opts)
 	function lib:SetTheme(name)
 		local pr = MusagetUI.Presets[name]
 		if not pr then return false end
+		if self.ThemeName == name then
+			return true
+		end
 		self:_updatePalette(pr.Primary, pr.Secondary, pr.Accent, self.Palette.Transparency, name)
 		return true
 	end
 
 	function lib:SetColors(tbl)
 		if type(tbl) ~= "table" then return end
-		self:_updatePalette(
-			tbl.Primary or self.Palette.Primary,
-			tbl.Secondary or self.Palette.Secondary,
-			tbl.Accent or self.Palette.Accent,
-			tbl.Transparency ~= nil and tbl.Transparency or self.Palette.Transparency,
-			tbl.ThemeName or self.ThemeName
-		)
+		local p = tbl.Primary or self.Palette.Primary
+		local s = tbl.Secondary or self.Palette.Secondary
+		local a = tbl.Accent or self.Palette.Accent
+		local tr = tbl.Transparency ~= nil and clamp(tonumber(tbl.Transparency) or 0, 0, 0.85) or self.Palette.Transparency
+		local tn = tbl.ThemeName or self.ThemeName
+		if p == self.Palette.Primary and s == self.Palette.Secondary and a == self.Palette.Accent
+			and tr == self.Palette.Transparency and tn == self.ThemeName then
+			return
+		end
+		self:_updatePalette(p, s, a, tr, tn)
 	end
 
 	function lib:SetColor(slot, col)
 		if typeof(col) ~= "Color3" then return end
 		local p, s, a = self.Palette.Primary, self.Palette.Secondary, self.Palette.Accent
-		if slot == "Primary" then p = col
-		elseif slot == "Secondary" then s = col
-		elseif slot == "Accent" then a = col
+		if slot == "Primary" then
+			if col == p then return end
+			p = col
+		elseif slot == "Secondary" then
+			if col == s then return end
+			s = col
+		elseif slot == "Accent" then
+			if col == a then return end
+			a = col
 		else return end
 		self:_updatePalette(p, s, a, self.Palette.Transparency, "Custom")
 	end
 
 	function lib:SetTransparency(alpha)
-		self:_updatePalette(self.Palette.Primary, self.Palette.Secondary, self.Palette.Accent, clamp(tonumber(alpha) or 0, 0, 0.85), self.ThemeName)
+		local tr = clamp(tonumber(alpha) or 0, 0, 0.85)
+		if math.abs(tr - self.Palette.Transparency) < 0.001 then return end
+		self:_updatePalette(self.Palette.Primary, self.Palette.Secondary, self.Palette.Accent, tr, self.ThemeName)
 	end
 
 	function lib:SetFont(fontOrName)
@@ -564,6 +641,9 @@ function MusagetUI.new(opts)
 			fname = fontOrName.Name
 		end
 		if not resolved then return false end
+		if self.Font == resolved and self.FontName == fname then
+			return true
+		end
 		self.Font = resolved
 		self.FontName = fname
 		self:_flushFont()
@@ -715,7 +795,7 @@ function MusagetUI.new(opts)
 		self:CloseModal()
 
 		local curColor = typeof(cfg.Color) == "Color3" and cfg.Color or self.Palette.Accent
-		local hue, lum = colorToHueLum(curColor)
+		local hue, sat, val = curColor:ToHSV()
 		local originalColor = curColor
 
 		local backdrop = make("TextButton", {
@@ -733,7 +813,7 @@ function MusagetUI.new(opts)
 		local vp = getViewport()
 		local w = clamp(300, 250, vp.X - 24)
 		local box = make("Frame", {
-			Size = UDim2.fromOffset(w, 212),
+			Size = UDim2.fromOffset(w, 256),
 			Position = UDim2.fromScale(0.5, 0.5),
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			BorderSizePixel = 0,
@@ -826,71 +906,75 @@ function MusagetUI.new(opts)
 			return l
 		end
 
+		local function makeBarKnob(parentBar, posFrac)
+			return make("Frame", {
+				Size = UDim2.new(0, 3, 1, 4),
+				Position = UDim2.new(posFrac, 0, 0.5, 0),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BackgroundColor3 = Color3.new(1, 1, 1),
+				BorderSizePixel = 1,
+				BorderColor3 = Color3.new(0, 0, 0),
+				ZIndex = 504,
+			}, parentBar)
+		end
+
+		-- HUE (0..360°)
 		makeModalLabel("HUE", 36, false)
 		local hueValLbl = makeModalLabel(tostring(round(hue * 360)) .. "°", 36, true)
-
 		local hueBar = make("TextButton", {
 			Size = UDim2.new(1, 0, 0, 18),
 			Position = UDim2.fromOffset(0, 52),
 			BackgroundColor3 = Color3.new(1, 1, 1),
-			BorderSizePixel = 0,
-			Text = "",
-			AutoButtonColor = false,
-			ZIndex = 503,
+			BorderSizePixel = 0, Text = "", AutoButtonColor = false, ZIndex = 503,
 		}, body)
 		make("UIGradient", { Color = HUE_SEQUENCE }, hueBar)
-		local hueKnob = make("Frame", {
-			Size = UDim2.new(0, 3, 1, 4),
-			Position = UDim2.new(hue, 0, 0.5, 0),
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			BackgroundColor3 = Color3.new(1, 1, 1),
-			BorderSizePixel = 1,
-			BorderColor3 = Color3.new(0, 0, 0),
-			ZIndex = 504,
-		}, hueBar)
+		local hueKnob = makeBarKnob(hueBar, hue)
 
-		makeModalLabel("BRIGHTNESS", 80, false)
-		local lumValLbl = makeModalLabel(tostring(round(lum * 100)) .. "%", 80, true)
-
-		local lumBar = make("TextButton", {
+		-- SATURATION (0% gray .. 100% pure color)
+		makeModalLabel("SATURATION", 80, false)
+		local satValLbl = makeModalLabel(tostring(round(sat * 100)) .. "%", 80, true)
+		local satBar = make("TextButton", {
 			Size = UDim2.new(1, 0, 0, 18),
 			Position = UDim2.fromOffset(0, 96),
 			BackgroundColor3 = Color3.new(1, 1, 1),
-			BorderSizePixel = 0,
-			Text = "",
-			AutoButtonColor = false,
-			ZIndex = 503,
+			BorderSizePixel = 0, Text = "", AutoButtonColor = false, ZIndex = 503,
 		}, body)
-		local lumGrad = make("UIGradient", {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromHSV(hue, 1, 1)),
-				ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
-			}),
-		}, lumBar)
-		local lumKnob = make("Frame", {
-			Size = UDim2.new(0, 3, 1, 4),
-			Position = UDim2.new(lum, 0, 0.5, 0),
-			AnchorPoint = Vector2.new(0.5, 0.5),
+		local satGrad = make("UIGradient", {
+			Color = ColorSequence.new(Color3.fromHSV(hue, 0, val), Color3.fromHSV(hue, 1, val)),
+		}, satBar)
+		local satKnob = makeBarKnob(satBar, sat)
+
+		-- BRIGHTNESS / VALUE (0% black .. 100% bright)
+		makeModalLabel("BRIGHTNESS", 124, false)
+		local valValLbl = makeModalLabel(tostring(round(val * 100)) .. "%", 124, true)
+		local valBar = make("TextButton", {
+			Size = UDim2.new(1, 0, 0, 18),
+			Position = UDim2.fromOffset(0, 140),
 			BackgroundColor3 = Color3.new(1, 1, 1),
-			BorderSizePixel = 1,
-			BorderColor3 = Color3.new(0, 0, 0),
-			ZIndex = 504,
-		}, lumBar)
+			BorderSizePixel = 0, Text = "", AutoButtonColor = false, ZIndex = 503,
+		}, body)
+		local valGrad = make("UIGradient", {
+			Color = ColorSequence.new(Color3.new(0, 0, 0), Color3.fromHSV(hue, sat, 1)),
+		}, valBar)
+		local valKnob = makeBarKnob(valBar, val)
 
 		local lastHex = colorToHex(curColor)
-		local lastGradHue = hue
-		local function syncLumGradient(forceGrad)
-			if not forceGrad and math.abs(hue - lastGradHue) < 0.002 then return end
-			lastGradHue = hue
-			lumGrad.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromHSV(hue, 1, 1)),
-				ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
-			})
+		local lastSatGradH, lastSatGradV = hue, val
+		local lastValGradH, lastValGradS = hue, sat
+
+		local function syncGradients(forceGrad)
+			if forceGrad or math.abs(hue - lastSatGradH) >= 0.002 or math.abs(val - lastSatGradV) >= 0.002 then
+				lastSatGradH, lastSatGradV = hue, val
+				satGrad.Color = ColorSequence.new(Color3.fromHSV(hue, 0, val), Color3.fromHSV(hue, 1, val))
+			end
+			if forceGrad or math.abs(hue - lastValGradH) >= 0.002 or math.abs(sat - lastValGradS) >= 0.002 then
+				lastValGradH, lastValGradS = hue, sat
+				valGrad.Color = ColorSequence.new(Color3.new(0, 0, 0), Color3.fromHSV(hue, sat, 1))
+			end
 		end
+
 		local function syncColorUI(fireLive, force)
-			local newCol = resolveHueLumColor(hue, lum)
+			local newCol = Color3.fromHSV(hue, sat, val)
 			local newHex = colorToHex(newCol)
 			if not force and newHex == lastHex then return end
 			curColor = newCol
@@ -898,28 +982,33 @@ function MusagetUI.new(opts)
 			preview.BackgroundColor3 = curColor
 			hexBox.Text = newHex
 			hueKnob.Position = UDim2.new(hue, 0, 0.5, 0)
-			lumKnob.Position = UDim2.new(lum, 0, 0.5, 0)
+			satKnob.Position = UDim2.new(sat, 0, 0.5, 0)
+			valKnob.Position = UDim2.new(val, 0, 0.5, 0)
 			hueValLbl.Text = tostring(round(hue * 360)) .. "°"
-			lumValLbl.Text = tostring(round(lum * 100)) .. "%"
-			syncLumGradient(force)
+			satValLbl.Text = tostring(round(sat * 100)) .. "%"
+			valValLbl.Text = tostring(round(val * 100)) .. "%"
+			syncGradients(force)
 			if fireLive and type(cfg.OnLive) == "function" then
-				pcall(cfg.OnLive, curColor, hue, lum)
+				pcall(cfg.OnLive, curColor, hue, val, sat)
 			end
 		end
 
-		local function bindBar(bar, isHue)
+		local function bindBar(bar, channel)
 			bar.InputBegan:Connect(function(inp)
 				if not isPointerDown(inp) then return end
 				self:_beginDrag(inp, {
 					onMove = function(pos)
 						if not bar.Parent then return end
 						local t = clamp((pos.X - bar.AbsolutePosition.X) / math.max(1, bar.AbsoluteSize.X), 0, 1)
-						if isHue then
+						if channel == "h" then
 							if math.abs(t - hue) < 0.002 then return end
 							hue = t
+						elseif channel == "s" then
+							if math.abs(t - sat) < 0.002 then return end
+							sat = t
 						else
-							if math.abs(t - lum) < 0.002 then return end
-							lum = t
+							if math.abs(t - val) < 0.002 then return end
+							val = t
 						end
 						syncColorUI(true, false)
 					end,
@@ -927,24 +1016,27 @@ function MusagetUI.new(opts)
 				if self._activeDrag then self._activeDrag.isModalBar = true end
 			end)
 		end
-		bindBar(hueBar, true)
-		bindBar(lumBar, false)
+		bindBar(hueBar, "h")
+		bindBar(satBar, "s")
+		bindBar(valBar, "v")
 
 		hexBox.FocusLost:Connect(function()
 			local parsed = hexToColor(hexBox.Text)
 			if parsed then
-				hue, lum = colorToHueLum(parsed)
+				hue, sat, val = parsed:ToHSV()
 				curColor = parsed
 				lastHex = colorToHex(parsed)
 				preview.BackgroundColor3 = parsed
 				hexBox.Text = lastHex
 				hueKnob.Position = UDim2.new(hue, 0, 0.5, 0)
-				lumKnob.Position = UDim2.new(lum, 0, 0.5, 0)
+				satKnob.Position = UDim2.new(sat, 0, 0.5, 0)
+				valKnob.Position = UDim2.new(val, 0, 0.5, 0)
 				hueValLbl.Text = tostring(round(hue * 360)) .. "°"
-				lumValLbl.Text = tostring(round(lum * 100)) .. "%"
-				syncLumGradient(false)
+				satValLbl.Text = tostring(round(sat * 100)) .. "%"
+				valValLbl.Text = tostring(round(val * 100)) .. "%"
+				syncGradients(false)
 				if type(cfg.OnLive) == "function" then
-					pcall(cfg.OnLive, curColor, hue, lum)
+					pcall(cfg.OnLive, curColor, hue, val, sat)
 				end
 			else
 				hexBox.Text = lastHex
@@ -980,7 +1072,7 @@ function MusagetUI.new(opts)
 		applyBtn.MouseButton1Click:Connect(function()
 			local chosen = curColor
 			self:CloseModal()
-			if type(cfg.OnApply) == "function" then pcall(cfg.OnApply, chosen, hue, lum) end
+			if type(cfg.OnApply) == "function" then pcall(cfg.OnApply, chosen, hue, val, sat) end
 		end)
 		cancelBtn.MouseButton1Click:Connect(function()
 			self:CloseModal()
@@ -1346,6 +1438,41 @@ function MusagetUI.new(opts)
 		end
 	end
 
+	function lib:_unregisterFeature(id, wasLoaded)
+		if not id then return end
+		if self.FeatureRegistry[id] then
+			self.FeatureRegistry[id] = nil
+			for i = #self.FeatureOrder, 1, -1 do
+				if self.FeatureOrder[i] == id then
+					table.remove(self.FeatureOrder, i)
+					break
+				end
+			end
+			if self.TotalFeatures > 0 then
+				self.TotalFeatures = self.TotalFeatures - 1
+			end
+			if wasLoaded and self.LoadedFeatures > 0 then
+				self.LoadedFeatures = self.LoadedFeatures - 1
+			end
+			if self._window then self._window:_updateCounter() end
+		end
+		if self.FavoriteSet[id] then
+			self.FavoriteSet[id] = nil
+			for i = #self.Favorites, 1, -1 do
+				if self.Favorites[i] == id then
+					table.remove(self.Favorites, i)
+					break
+				end
+			end
+			self:_removeFavoriteMirror(id)
+			if self._favSection then self._favSection._dirty = true end
+			if self._favTab then self._favTab:markLayoutDirty() end
+		end
+		if self.Hotkeys[id] then
+			self:SetHotkey(id, nil)
+		end
+	end
+
 	function lib:_removeFavoriteMirror(id)
 		local rec = self._favControls[id]
 		if not rec then return end
@@ -1418,6 +1545,20 @@ function MusagetUI.new(opts)
 		local TABBAR_H = 28
 		local BODY_TOP = HEADER_H + TABBAR_H + 1
 		local colThreshold = tonumber(wcfg.ColumnThreshold) or 620
+		local twoColThreshold = tonumber(wcfg.TwoColumnThreshold) or math.min(420, math.floor(colThreshold * 0.68))
+
+		local function resolveColCount(w, secCount)
+			local maxCols = 1
+			if w >= colThreshold then
+				maxCols = 3
+			elseif w >= twoColThreshold then
+				maxCols = 2
+			end
+			if secCount and secCount < maxCols then
+				return math.max(1, secCount)
+			end
+			return maxCols
+		end
 
 		local root = make("Frame", {
 			Name = "MusagetWindow",
@@ -1600,8 +1741,9 @@ function MusagetUI.new(opts)
 			MinimizeKey = wcfg.MinimizeKey or Enum.KeyCode.RightAlt,
 			Collapsed = false, Hidden = false, Tabs = {}, ActiveTab = nil,
 			ColumnThreshold = colThreshold,
+			TwoColumnThreshold = twoColThreshold,
 			_curW = curW, _curH = curH,
-			_currentCols = (curW >= colThreshold) and 3 or 1,
+			_currentCols = resolveColCount(curW),
 			OnStateChange = wcfg.OnStateChange, OnClose = wcfg.OnClose,
 		}
 		self._window = win
@@ -1668,14 +1810,17 @@ function MusagetUI.new(opts)
 
 		function win:_commitBodySize()
 			bodyArea.Size = UDim2.fromOffset(self._curW, math.max(0, self._curH - BODY_TOP))
-			self._currentCols = (self._curW >= self.ColumnThreshold) and 3 or 1
+			self._currentCols = resolveColCount(self._curW)
 			if self.ActiveTab then
 				self.ActiveTab:_layoutColumns(self._curW)
 			end
 		end
 
-		function win:SetColumnThreshold(px)
-			self.ColumnThreshold = math.max(320, tonumber(px) or 620)
+		function win:SetColumnThreshold(px, twoColPx)
+			colThreshold = math.max(360, tonumber(px) or 620)
+			twoColThreshold = math.max(280, tonumber(twoColPx) or math.min(420, math.floor(colThreshold * 0.68)))
+			self.ColumnThreshold = colThreshold
+			self.TwoColumnThreshold = twoColThreshold
 			self:_commitBodySize()
 		end
 
@@ -1820,13 +1965,65 @@ function MusagetUI.new(opts)
 				_lastColW = 0,
 				_layoutQueued = false,
 				_lastCullY = -9999,
+				_colLists = { {}, {}, {} }, -- sorted sections per column for O(log n + k) culling
+				_visSecs = {},              -- previously visible sections
+				_matRunning = false,
+				_matIdx = 1,
 			}
 
 			table.insert(self.Tabs, tab)
 			if tab._isFavorites then lib._favTab = tab end
 			win:_refreshHeaderWidths()
 
-			-- Viewport culling: hides off-screen sections & rows (O(visible) GPU draw)
+			local function cullSectionItems(sec, bodyOrigin, vTop, vBot)
+				local items = sec._items
+				local count = #items
+				if count == 0 then return end
+				-- Binary search first item whose bottom >= vTop
+				local lo, hi, startIdx = 1, count, count + 1
+				while lo <= hi do
+					local mid = math.floor((lo + hi) * 0.5)
+					local it = items[mid]
+					local iBot = bodyOrigin + (it.y or 0) + (it.h or 24)
+					if iBot >= vTop then
+						startIdx = mid
+						hi = mid - 1
+					else
+						lo = mid + 1
+					end
+				end
+				-- Hide items strictly before startIdx that were visible
+				local prevFirst = sec._visFirst or 1
+				local prevLast = sec._visLast or count
+				if prevLast > count then prevLast = count end
+				for j = prevFirst, math.min(startIdx - 1, prevLast) do
+					local it = items[j]
+					if it and it.frame and it.frame.Visible then
+						it.frame.Visible = false
+					end
+				end
+				local endIdx = startIdx - 1
+				for j = startIdx, count do
+					local it = items[j]
+					local iTop = bodyOrigin + (it.y or 0)
+					if iTop > vBot then break end
+					if it.frame and not it.frame.Visible then
+						it.frame.Visible = true
+					end
+					endIdx = j
+				end
+				-- Hide items strictly after endIdx that were visible
+				for j = math.max(endIdx + 1, prevFirst), prevLast do
+					local it = items[j]
+					if it and it.frame and it.frame.Visible then
+						it.frame.Visible = false
+					end
+				end
+				sec._visFirst = startIdx
+				sec._visLast = endIdx
+			end
+
+			-- Viewport culling: O(log n + k) per column via binary search
 			function tab:_updateVisibility(force)
 				local n = #self.Sections
 				if n == 0 then return end
@@ -1839,30 +2036,47 @@ function MusagetUI.new(opts)
 				local buf = 160
 				local vTop = cy - buf
 				local vBot = cy + viewH + buf
-				for i = 1, n do
-					local sec = self.Sections[i]
-					local sTop = sec._topY or 0
-					local sBot = sTop + (sec._totalH or 0)
-					local secVis = (sBot >= vTop and sTop <= vBot)
-					if sec.Frame.Visible ~= secVis then
-						sec.Frame.Visible = secVis
-					end
-					if secVis and sec._open then
-						local bodyOrigin = sTop + 24
-						local items = sec._items
-						for j = 1, #items do
-							local it = items[j]
-							if it.frame and it.frame.Parent then
-								local iTop = bodyOrigin + (it.y or 0)
-								local iBot = iTop + (it.h or 24)
-								local iVis = (iBot >= vTop and iTop <= vBot)
-								if it.frame.Visible ~= iVis then
-									it.frame.Visible = iVis
-								end
+
+				local newVis = {}
+				for c = 1, 3 do
+					local list = self._colLists[c]
+					local m = #list
+					if m > 0 then
+						-- Binary search first section whose bottom >= vTop
+						local lo, hi, startIdx = 1, m, m + 1
+						while lo <= hi do
+							local mid = math.floor((lo + hi) * 0.5)
+							local sec = list[mid]
+							local sBot = (sec._topY or 0) + (sec._totalH or 0)
+							if sBot >= vTop then
+								startIdx = mid
+								hi = mid - 1
+							else
+								lo = mid + 1
+							end
+						end
+						for i = startIdx, m do
+							local sec = list[i]
+							local sTop = sec._topY or 0
+							if sTop > vBot then break end
+							newVis[sec] = true
+							if not sec.Frame.Visible then
+								sec.Frame.Visible = true
+							end
+							if sec._open then
+								cullSectionItems(sec, sTop + 24, vTop, vBot)
 							end
 						end
 					end
 				end
+
+				-- Hide sections that left the viewport
+				for sec in pairs(self._visSecs) do
+					if not newVis[sec] and sec.Frame and sec.Frame.Parent then
+						sec.Frame.Visible = false
+					end
+				end
+				self._visSecs = newVis
 			end
 
 			scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
@@ -1874,6 +2088,7 @@ function MusagetUI.new(opts)
 			function tab:_layoutColumns(bodyW)
 				local n = #self.Sections
 				if n == 0 then
+					for c = 1, 3 do table.clear(self._colLists[c]) end
 					self._scroll.CanvasSize = UDim2.fromOffset(0, 0)
 					return
 				end
@@ -1881,14 +2096,13 @@ function MusagetUI.new(opts)
 				local pad = 8
 				local gap = 8
 				local usable = math.max(180, bodyW - pad * 2 - 4)
-				local activeCols = 1
-				if bodyW >= win.ColumnThreshold and n >= 3 then activeCols = 3
-				elseif bodyW >= win.ColumnThreshold and n == 2 then activeCols = 2 end
+				local activeCols = resolveColCount(bodyW, n)
 
 				local colW = math.floor((usable - gap * (activeCols - 1)) / activeCols)
 				local widthChanged = (colW ~= self._lastColW)
 				self._lastColW = colW
 
+				for c = 1, 3 do table.clear(self._colLists[c]) end
 				local colY = { pad, pad, pad }
 				for i = 1, n do
 					local sec = self.Sections[i]
@@ -1901,6 +2115,7 @@ function MusagetUI.new(opts)
 						sec._dirty = false
 						sec:_layout(colW)
 					end
+					table.insert(self._colLists[c], sec)
 					colY[c] = colY[c] + sec._totalH + gap
 				end
 
@@ -1931,15 +2146,51 @@ function MusagetUI.new(opts)
 			end
 			tab._scheduleLayout = tab.markLayoutDirty
 
+			-- Chunked lazy materialization: spreads big tabs across frames (~3ms budget)
+			local MAT_BATCH_MAX = 24
+			local MAT_TIME_BUDGET = 0.003
+
 			function tab:_materialize()
 				if self._materialized then return end
-				self._materialized = true
-				for i = 1, #self._queue do
-					local ok, err = pcall(self._queue[i])
-					if not ok then warn("[MusagetUI] build error (" .. self.Title .. "): " .. tostring(err)) end
+				if self._matRunning then return end
+				local total = #self._queue
+				if total == 0 then
+					self._materialized = true
+					self:_layoutColumns(win._curW)
+					return
 				end
-				table.clear(self._queue)
-				self:_layoutColumns(win._curW)
+				self._matRunning = true
+				local function step()
+					if lib.Destroyed then
+						self._matRunning = false
+						return
+					end
+					local t0 = os.clock()
+					local done = 0
+					local q = self._queue
+					while self._matIdx <= #q and done < MAT_BATCH_MAX do
+						local fn = q[self._matIdx]
+						self._matIdx = self._matIdx + 1
+						done = done + 1
+						local ok, err = pcall(fn)
+						if not ok then warn("[MusagetUI] build error (" .. self.Title .. "): " .. tostring(err)) end
+						if (os.clock() - t0) >= MAT_TIME_BUDGET then
+							break
+						end
+					end
+					if self._matIdx > #q then
+						table.clear(q)
+						self._matIdx = 1
+						self._matRunning = false
+						self._materialized = true
+						self:_layoutColumns(win._curW)
+					else
+						-- Relayout incrementally so visible controls appear immediately
+						self:_layoutColumns(win._curW)
+						task.defer(step)
+					end
+				end
+				step()
 			end
 
 			tabBtn.MouseButton1Click:Connect(function() win:SelectTab(tab) end)
@@ -1955,6 +2206,7 @@ function MusagetUI.new(opts)
 					Name = "Sec_" .. tostring(secTitle or "Section"),
 					Size = UDim2.fromOffset(240, SEC_HDR_H),
 					BorderSizePixel = 0,
+					Visible = false,
 				}, scroll)
 				corner(secFrame, 3)
 				lib:_regTheme(secFrame, "BackgroundColor3", "Secondary")
@@ -2929,6 +3181,29 @@ function MusagetUI.new(opts)
 					function proxy:SetTitle(s) ecfg.Title = s; if self._raw and self._raw.SetTitle then self._raw:SetTitle(s) end end
 					function proxy:SetDesc(s) ecfg.Description = s; if self._raw and self._raw.SetDesc then self._raw:SetDesc(s) end end
 
+					local destroyed = false
+					local loadedFlag = alreadyMat
+					function proxy:Destroy()
+						if destroyed then return end
+						destroyed = true
+						local raw = self._raw
+						self._raw = nil
+						if raw then
+							for i = #sec._items, 1, -1 do
+								if sec._items[i] == raw._rec or sec._items[i].frame == raw.Frame then
+									table.remove(sec._items, i)
+									break
+								end
+							end
+							if raw.Destroy then pcall(raw.Destroy) end
+						end
+						if id then
+							lib:_unregisterFeature(id, loadedFlag)
+						end
+						sec._dirty = true
+						tab:markLayoutDirty()
+					end
+
 					if id then
 						registerMeta(id, {
 							id = id, kind = kind, title = tostring(ecfg.Title or ecfg.Name or kind), cfg = ecfg,
@@ -2940,6 +3215,7 @@ function MusagetUI.new(opts)
 					end
 
 					enqueueOrRun(function()
+						if destroyed then return end
 						local owner = lib:_newOwner()
 						local prevOwner = lib._regOwner
 						lib._regOwner = owner
@@ -2955,10 +3231,11 @@ function MusagetUI.new(opts)
 						end
 						proxy._raw = raw
 						sec._dirty = true
-						if isFeature and not ecfg._noCounter and not alreadyMat then
+						if isFeature and not ecfg._noCounter and not loadedFlag then
+							loadedFlag = true
 							lib:_markFeatureLoaded()
 						end
-						if alreadyMat then
+						if loadedFlag then
 							tab:markLayoutDirty()
 						end
 					end)
@@ -3004,6 +3281,10 @@ function MusagetUI.new(opts)
 		table.clear(self._fontRegs)
 		table.clear(self._hotkeyByKey)
 		table.clear(self._toasts)
+		local instRegistry = getInstanceRegistry()
+		if self._guiName and instRegistry[self._guiName] == self then
+			instRegistry[self._guiName] = nil
+		end
 		if hkGui then pcall(function() hkGui:Destroy() end) end
 		if screenGui then pcall(function() screenGui:Destroy() end) end
 	end
