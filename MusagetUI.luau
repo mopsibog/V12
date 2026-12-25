@@ -15,7 +15,7 @@ local UserInputService = game:GetService("UserInputService")
 local TextService = game:GetService("TextService")
 
 local MusagetUI = {
-	Version = "1.1",
+	Version = "1.2",
 	Name = "Musaget Ui",
 }
 
@@ -272,9 +272,11 @@ function MusagetUI.new(opts)
 		OnThemeChange = opts.OnThemeChange,
 		OnFontChange = opts.OnFontChange,
 		_conns = {},
-		_themeRegs = {},
-		_themeCbs = {},
-		_fontRegs = {},
+		_themeRegs = {},    -- set [entry] = true (O(1) remove via owner)
+		_themeCbs = {},     -- set [entry] = true (O(1) remove via owner)
+		_fontRegs = {},     -- set [obj] = true (O(1) remove via owner)
+		_regOwner = nil,    -- active scope table while building a control
+		_hotkeyByKey = {},  -- reverse map [keyName] = { [id] = true } (O(1) lookup)
 		_toasts = {},       -- map [frame] = UIScale (instant cleanup on close)
 		_activeDrag = nil,  -- SINGLE global active pointer drag state
 		_gestureConn = nil, -- SINGLE RenderStepped active ONLY while _activeDrag ~= nil
@@ -298,6 +300,12 @@ function MusagetUI.new(opts)
 		for id, key in pairs(opts.Hotkeys) do
 			if type(id) == "string" and type(key) == "string" and key ~= "" then
 				lib.Hotkeys[id] = key
+				local bucket = lib._hotkeyByKey[key]
+				if not bucket then
+					bucket = {}
+					lib._hotkeyByKey[key] = bucket
+				end
+				bucket[id] = true
 			end
 		end
 	end
@@ -374,19 +382,19 @@ function MusagetUI.new(opts)
 		end
 	end
 
-	self:_track(UserInputService.InputChanged:Connect(function(inp)
-		local d = self._activeDrag
+	lib:_track(UserInputService.InputChanged:Connect(function(inp)
+		local d = lib._activeDrag
 		if not d or not isPointerMove(inp) then return end
 		if d.input.UserInputType == Enum.UserInputType.Touch and inp ~= d.input then return end
 		d.lastPos = inp.Position
 		d.dirty = true
 	end))
 
-	self:_track(UserInputService.InputEnded:Connect(function(inp)
-		local d = self._activeDrag
+	lib:_track(UserInputService.InputEnded:Connect(function(inp)
+		local d = lib._activeDrag
 		if not d or not isPointerDown(inp) then return end
 		if d.input.UserInputType == Enum.UserInputType.Touch and inp ~= d.input then return end
-		self:_stopDrag()
+		lib:_stopDrag()
 	end))
 
 	-- ------------------------------------------------------------------------
@@ -408,19 +416,41 @@ function MusagetUI.new(opts)
 
 	function lib:_regTheme(obj, prop, token, alpha)
 		local e = { obj = obj, prop = prop, token = token, alpha = alpha }
-		table.insert(self._themeRegs, e)
+		self._themeRegs[e] = true
+		if self._regOwner then
+			table.insert(self._regOwner.t, e)
+		end
 		self:_applyThemeEntry(e)
 		return obj
 	end
 
 	function lib:_regThemeCb(guardObj, fn)
-		table.insert(self._themeCbs, { guard = guardObj, fn = fn })
+		local e = { guard = guardObj, fn = fn }
+		self._themeCbs[e] = true
+		if self._regOwner then
+			table.insert(self._regOwner.c, e)
+		end
 	end
 
 	function lib:_regFont(obj)
-		table.insert(self._fontRegs, obj)
+		self._fontRegs[obj] = true
+		if self._regOwner then
+			table.insert(self._regOwner.f, obj)
+		end
 		obj.Font = self.Font
 		return obj
+	end
+
+	function lib:_newOwner()
+		return { t = {}, c = {}, f = {} }
+	end
+
+	function lib:_releaseOwner(owner)
+		if not owner then return end
+		local t, c, f = owner.t, owner.c, owner.f
+		for i = 1, #t do self._themeRegs[t[i]] = nil end
+		for i = 1, #c do self._themeCbs[c[i]] = nil end
+		for i = 1, #f do self._fontRegs[f[i]] = nil end
 	end
 
 	function lib:_iconText(name)
@@ -436,29 +466,21 @@ function MusagetUI.new(opts)
 	end
 
 	function lib:_flushTheme()
-		local regs = self._themeRegs
-		local w = 0
-		for i = 1, #regs do
-			local e = regs[i]
+		for e in pairs(self._themeRegs) do
 			if e.obj and e.obj.Parent then
-				w = w + 1
-				regs[w] = e
 				self:_applyThemeEntry(e)
+			else
+				self._themeRegs[e] = nil
 			end
 		end
-		for i = #regs, w + 1, -1 do regs[i] = nil end
 
-		local cbs = self._themeCbs
-		local cw = 0
-		for i = 1, #cbs do
-			local entry = cbs[i]
+		for entry in pairs(self._themeCbs) do
 			if entry.guard and entry.guard.Parent then
-				cw = cw + 1
-				cbs[cw] = entry
 				pcall(entry.fn)
+			else
+				self._themeCbs[entry] = nil
 			end
 		end
-		for i = #cbs, cw + 1, -1 do cbs[i] = nil end
 
 		if self._window and self._window._refreshTabColors then
 			self._window:_refreshTabColors()
@@ -466,18 +488,14 @@ function MusagetUI.new(opts)
 	end
 
 	function lib:_flushFont()
-		local regs = self._fontRegs
 		local f = self.Font
-		local w = 0
-		for i = 1, #regs do
-			local obj = regs[i]
+		for obj in pairs(self._fontRegs) do
 			if obj and obj.Parent then
-				w = w + 1
-				regs[w] = obj
 				obj.Font = f
+			else
+				self._fontRegs[obj] = nil
 			end
 		end
-		for i = #regs, w + 1, -1 do regs[i] = nil end
 		if self._window then
 			self._window:_refreshHeaderWidths()
 			if self._window.ActiveTab then
@@ -861,6 +879,16 @@ function MusagetUI.new(opts)
 		}, lumBar)
 
 		local lastHex = colorToHex(curColor)
+		local lastGradHue = hue
+		local function syncLumGradient(forceGrad)
+			if not forceGrad and math.abs(hue - lastGradHue) < 0.002 then return end
+			lastGradHue = hue
+			lumGrad.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromHSV(hue, 1, 1)),
+				ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
+			})
+		end
 		local function syncColorUI(fireLive, force)
 			local newCol = resolveHueLumColor(hue, lum)
 			local newHex = colorToHex(newCol)
@@ -873,11 +901,7 @@ function MusagetUI.new(opts)
 			lumKnob.Position = UDim2.new(lum, 0, 0.5, 0)
 			hueValLbl.Text = tostring(round(hue * 360)) .. "°"
 			lumValLbl.Text = tostring(round(lum * 100)) .. "%"
-			lumGrad.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromHSV(hue, 1, 1)),
-				ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
-			})
+			syncLumGradient(force)
 			if fireLive and type(cfg.OnLive) == "function" then
 				pcall(cfg.OnLive, curColor, hue, lum)
 			end
@@ -918,11 +942,7 @@ function MusagetUI.new(opts)
 				lumKnob.Position = UDim2.new(lum, 0, 0.5, 0)
 				hueValLbl.Text = tostring(round(hue * 360)) .. "°"
 				lumValLbl.Text = tostring(round(lum * 100)) .. "%"
-				lumGrad.Color = ColorSequence.new({
-					ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
-					ColorSequenceKeypoint.new(0.5, Color3.fromHSV(hue, 1, 1)),
-					ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
-				})
+				syncLumGradient(false)
 				if type(cfg.OnLive) == "function" then
 					pcall(cfg.OnLive, curColor, hue, lum)
 				end
@@ -1172,9 +1192,9 @@ function MusagetUI.new(opts)
 		BorderSizePixel = 0,
 	}, hkGui)
 	corner(hkBox, 3)
-	self:_regTheme(hkBox, "BackgroundColor3", "Primary")
-	self:_regTheme(hkBox, "BackgroundTransparency", nil, 0.08)
-	self:_regTheme(stroke(hkBox, self.Palette.Accent, 1, 0.15), "Color", "Accent")
+	lib:_regTheme(hkBox, "BackgroundColor3", "Primary")
+	lib:_regTheme(hkBox, "BackgroundTransparency", nil, 0.08)
+	lib:_regTheme(stroke(hkBox, lib.Palette.Accent, 1, 0.15), "Color", "Accent")
 
 	local hkTitle = make("TextLabel", {
 		Size = UDim2.new(1, -12, 0, 14),
@@ -1184,8 +1204,8 @@ function MusagetUI.new(opts)
 		TextSize = 10,
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, hkBox)
-	self:_regTheme(hkTitle, "TextColor3", "Accent")
-	self:_regFont(hkTitle)
+	lib:_regTheme(hkTitle, "TextColor3", "Accent")
+	lib:_regFont(hkTitle)
 
 	local hkPool = {}
 
@@ -1247,7 +1267,23 @@ function MusagetUI.new(opts)
 
 	function lib:SetHotkey(id, keyName)
 		if type(id) ~= "string" then return end
-		self.Hotkeys[id] = (type(keyName) == "string" and keyName ~= "") and keyName or nil
+		local prev = self.Hotkeys[id]
+		if prev and self._hotkeyByKey[prev] then
+			self._hotkeyByKey[prev][id] = nil
+			if next(self._hotkeyByKey[prev]) == nil then
+				self._hotkeyByKey[prev] = nil
+			end
+		end
+		local nextKey = (type(keyName) == "string" and keyName ~= "") and keyName or nil
+		self.Hotkeys[id] = nextKey
+		if nextKey then
+			local bucket = self._hotkeyByKey[nextKey]
+			if not bucket then
+				bucket = {}
+				self._hotkeyByKey[nextKey] = bucket
+			end
+			bucket[id] = true
+		end
 		self:_refreshHotkeysOverlay()
 		if type(self.OnHotkeyChange) == "function" then
 			pcall(self.OnHotkeyChange, self:GetHotkeys())
@@ -1274,8 +1310,8 @@ function MusagetUI.new(opts)
 			self:_addFavoriteMirror(meta)
 		end
 		if meta.refreshStar then pcall(meta.refreshStar) end
-		if self._favSection then self._favSection:_layout() end
-		if self._favTab then self._favTab:_layoutColumns() end
+		if self._favSection then self._favSection._dirty = true end
+		if self._favTab then self._favTab:markLayoutDirty() end
 		if type(self.OnFavoriteChange) == "function" then
 			pcall(self.OnFavoriteChange, self:GetFavorites())
 		end
@@ -1317,23 +1353,23 @@ function MusagetUI.new(opts)
 		if self._favSection then self._favSection:_removeMirrorControl(rec) end
 	end
 
-	self:_track(UserInputService.InputBegan:Connect(function(inp, gp)
-		if self.Destroyed or inp.UserInputType ~= Enum.UserInputType.Keyboard then return end
-		if self._listeningBind then
-			local bind = self._listeningBind
-			self._listeningBind = nil
+	lib:_track(UserInputService.InputBegan:Connect(function(inp, gp)
+		if lib.Destroyed or inp.UserInputType ~= Enum.UserInputType.Keyboard then return end
+		if lib._listeningBind then
+			local bind = lib._listeningBind
+			lib._listeningBind = nil
 			if inp.KeyCode == Enum.KeyCode.Escape then
-				if bind.onDone then pcall(bind.onDone, self.Hotkeys[bind.id]) end
+				if bind.onDone then pcall(bind.onDone, lib.Hotkeys[bind.id]) end
 				return
 			end
 			if inp.KeyCode == Enum.KeyCode.Backspace or inp.KeyCode == Enum.KeyCode.Delete then
-				self:SetHotkey(bind.id, nil)
+				lib:SetHotkey(bind.id, nil)
 				if bind.onDone then pcall(bind.onDone, nil) end
 				return
 			end
 			local kn = inp.KeyCode ~= Enum.KeyCode.Unknown and inp.KeyCode.Name or nil
 			if kn then
-				self:SetHotkey(bind.id, kn)
+				lib:SetHotkey(bind.id, kn)
 				if bind.onDone then pcall(bind.onDone, kn) end
 			end
 			return
@@ -1341,14 +1377,15 @@ function MusagetUI.new(opts)
 		if gp or UserInputService:GetFocusedTextBox() then return end
 		local kn = inp.KeyCode ~= Enum.KeyCode.Unknown and inp.KeyCode.Name or nil
 		if not kn then return end
-		local win = self._window
+		local win = lib._window
 		if win and win.MinimizeKey then
 			local mk = typeof(win.MinimizeKey) == "EnumItem" and win.MinimizeKey.Name or tostring(win.MinimizeKey)
 			if kn == mk then win:ToggleVisible(); return end
 		end
-		for id, hk in pairs(self.Hotkeys) do
-			if hk == kn then
-				local meta = self.FeatureRegistry[id]
+		local bucket = lib._hotkeyByKey[kn]
+		if bucket then
+			for id in pairs(bucket) do
+				local meta = lib.FeatureRegistry[id]
 				if meta then
 					if meta.kind == "Toggle" and meta.toggle then meta.toggle()
 					elseif meta.kind == "Button" and meta.trigger then meta.trigger() end
@@ -1782,11 +1819,57 @@ function MusagetUI.new(opts)
 				_isFavorites = tcfg.IsFavorites == true,
 				_lastColW = 0,
 				_layoutQueued = false,
+				_lastCullY = -9999,
 			}
 
 			table.insert(self.Tabs, tab)
 			if tab._isFavorites then lib._favTab = tab end
 			win:_refreshHeaderWidths()
+
+			-- Viewport culling: hides off-screen sections & rows (O(visible) GPU draw)
+			function tab:_updateVisibility(force)
+				local n = #self.Sections
+				if n == 0 then return end
+				local cp = self._scroll.CanvasPosition
+				local cy = cp and cp.Y or 0
+				if not force and math.abs(cy - self._lastCullY) < 24 then return end
+				self._lastCullY = cy
+				local viewH = self._scroll.AbsoluteSize and self._scroll.AbsoluteSize.Y or win._curH
+				if viewH < 40 then viewH = win._curH end
+				local buf = 160
+				local vTop = cy - buf
+				local vBot = cy + viewH + buf
+				for i = 1, n do
+					local sec = self.Sections[i]
+					local sTop = sec._topY or 0
+					local sBot = sTop + (sec._totalH or 0)
+					local secVis = (sBot >= vTop and sTop <= vBot)
+					if sec.Frame.Visible ~= secVis then
+						sec.Frame.Visible = secVis
+					end
+					if secVis and sec._open then
+						local bodyOrigin = sTop + 24
+						local items = sec._items
+						for j = 1, #items do
+							local it = items[j]
+							if it.frame and it.frame.Parent then
+								local iTop = bodyOrigin + (it.y or 0)
+								local iBot = iTop + (it.h or 24)
+								local iVis = (iBot >= vTop and iTop <= vBot)
+								if it.frame.Visible ~= iVis then
+									it.frame.Visible = iVis
+								end
+							end
+						end
+					end
+				end
+			end
+
+			scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+				if tab._materialized and scroll.Visible then
+					tab:_updateVisibility(false)
+				end
+			end)
 
 			function tab:_layoutColumns(bodyW)
 				local n = #self.Sections
@@ -1811,6 +1894,7 @@ function MusagetUI.new(opts)
 					local sec = self.Sections[i]
 					local c = ((i - 1) % activeCols) + 1
 					local x = pad + (c - 1) * (colW + gap)
+					sec._topY = colY[c]
 					sec.Frame.Position = UDim2.fromOffset(x, colY[c])
 					if widthChanged or sec._lastW ~= colW or sec._dirty then
 						sec._lastW = colW
@@ -1825,6 +1909,7 @@ function MusagetUI.new(opts)
 					if colY[c] > maxH then maxH = colY[c] end
 				end
 				self._scroll.CanvasSize = UDim2.fromOffset(0, maxH)
+				self:_updateVisibility(true)
 			end
 
 			function tab:_layoutAll(forceText)
@@ -1834,7 +1919,7 @@ function MusagetUI.new(opts)
 				self:_layoutColumns(win._curW)
 			end
 
-			function tab:_scheduleLayout()
+			function tab:markLayoutDirty()
 				if self._layoutQueued or not self._materialized then return end
 				self._layoutQueued = true
 				task.defer(function()
@@ -1844,6 +1929,7 @@ function MusagetUI.new(opts)
 					end
 				end)
 			end
+			tab._scheduleLayout = tab.markLayoutDirty
 
 			function tab:_materialize()
 				if self._materialized then return end
@@ -1950,6 +2036,8 @@ function MusagetUI.new(opts)
 						local it = items[i]
 						if it.frame and it.frame.Parent then
 							local h = it.measure and it.measure(innerW) or it.h or 26
+							it.y = y
+							it.h = h
 							it.frame.Position = UDim2.fromOffset(7, y)
 							it.frame.Size = UDim2.fromOffset(innerW, h)
 							y = y + h + 4
@@ -1963,8 +2051,8 @@ function MusagetUI.new(opts)
 
 				headerBtn.MouseButton1Click:Connect(function()
 					sec._open = not sec._open
-					sec:_layout(sec._lastW)
-					tab:_layoutColumns(win._curW)
+					sec._dirty = true
+					tab:markLayoutDirty()
 				end)
 
 				if tab._isFavorites and not lib._favSection then
@@ -2532,8 +2620,8 @@ function MusagetUI.new(opts)
 							isOpen = not isOpen
 							cLbl.Visible = isOpen
 							iconLbl.Text = lib:_iconText(isOpen and "minus" or "plus")
-							sec:_layout(sec._lastW)
-							tab:_layoutColumns(win._curW)
+							sec._dirty = true
+							tab:markLayoutDirty()
 						end)
 
 						local rec = pushItem(box, measureFn)
@@ -2541,14 +2629,14 @@ function MusagetUI.new(opts)
 							Frame = box, _rec = rec,
 							SetContent = function(_, s)
 								cLbl.Text = type(s) == "table" and table.concat(s, "\n") or tostring(s or "")
-								if isOpen then sec:_layout(sec._lastW); tab:_layoutColumns(win._curW) end
+								if isOpen then sec._dirty = true; tab:markLayoutDirty() end
 							end,
 							SetOpen = function(_, flag)
 								isOpen = flag == true
 								cLbl.Visible = isOpen
 								iconLbl.Text = lib:_iconText(isOpen and "minus" or "plus")
-								sec:_layout(sec._lastW)
-								tab:_layoutColumns(win._curW)
+								sec._dirty = true
+								tab:markLayoutDirty()
 							end,
 							Destroy = function() box:Destroy() end,
 						}
@@ -2637,8 +2725,8 @@ function MusagetUI.new(opts)
 							Frame = box, _rec = rec,
 							SetItems = function(_, ni)
 								syncPool(ni)
-								sec:_layout(sec._lastW)
-								tab:_layoutColumns(win._curW)
+								sec._dirty = true
+								tab:markLayoutDirty()
 							end,
 							Destroy = function() box:Destroy() end,
 						}
@@ -2735,8 +2823,8 @@ function MusagetUI.new(opts)
 							SetTitle = function(_, s) tLbl.Text = tostring(s or "") end,
 							SetContent = function(_, s)
 								cLbl.Text = tostring(s or "")
-								sec:_layout(sec._lastW)
-								tab:_layoutColumns(win._curW)
+								sec._dirty = true
+								tab:markLayoutDirty()
 							end,
 							Destroy = function() row:Destroy() end,
 						}
@@ -2748,7 +2836,20 @@ function MusagetUI.new(opts)
 					ecfg._noCounter = true
 					ecfg.Favorite = false
 					self._dirty = true
-					return self:_createElementDirect(kind, ecfg, nil, nil)
+					local owner = lib:_newOwner()
+					local prevOwner = lib._regOwner
+					lib._regOwner = owner
+					local ctrl = self:_createElementDirect(kind, ecfg, nil, nil)
+					lib._regOwner = prevOwner
+					if ctrl then
+						local origDestroy = ctrl.Destroy
+						ctrl._owner = owner
+						ctrl.Destroy = function()
+							lib:_releaseOwner(owner)
+							if origDestroy then origDestroy() end
+						end
+					end
+					return ctrl
 				end
 
 				function sec:_removeMirrorControl(ctrl)
@@ -2760,6 +2861,7 @@ function MusagetUI.new(opts)
 						end
 					end
 					self._dirty = true
+					if ctrl._owner then lib:_releaseOwner(ctrl._owner); ctrl._owner = nil end
 					if ctrl.Destroy then pcall(ctrl.Destroy) end
 				end
 
@@ -2838,13 +2940,26 @@ function MusagetUI.new(opts)
 					end
 
 					enqueueOrRun(function()
-						proxy._raw = sec:_createElementDirect(kind, ecfg, proxy, id)
+						local owner = lib:_newOwner()
+						local prevOwner = lib._regOwner
+						lib._regOwner = owner
+						local raw = sec:_createElementDirect(kind, ecfg, proxy, id)
+						lib._regOwner = prevOwner
+						if raw then
+							local origDestroy = raw.Destroy
+							raw._owner = owner
+							raw.Destroy = function()
+								lib:_releaseOwner(owner)
+								if origDestroy then origDestroy() end
+							end
+						end
+						proxy._raw = raw
 						sec._dirty = true
 						if isFeature and not ecfg._noCounter and not alreadyMat then
 							lib:_markFeatureLoaded()
 						end
 						if alreadyMat then
-							tab:_scheduleLayout()
+							tab:markLayoutDirty()
 						end
 					end)
 
@@ -2887,6 +3002,7 @@ function MusagetUI.new(opts)
 		table.clear(self._themeRegs)
 		table.clear(self._themeCbs)
 		table.clear(self._fontRegs)
+		table.clear(self._hotkeyByKey)
 		table.clear(self._toasts)
 		if hkGui then pcall(function() hkGui:Destroy() end) end
 		if screenGui then pcall(function() screenGui:Destroy() end) end
