@@ -1995,22 +1995,26 @@ do
 
 	local function flingPlayer(target, silent)
 		if Hub.Unloaded or not target or not target.Parent or target == LP then return end
+		if Hub.getInvisClone() then
+			if not silent then notify(L("Ошибка", "Error"), L("Сначала выключите Невидимку (тело закреплено наверху)", "Disable Invisible first (body is anchored above)"), "err") end
+			return false
+		end
 		if Hub._wlSet[target.Name] then
 			if not silent then notify(L("Отказ", "Blocked"), L("Игрок в белом списке", "Player is whitelisted"), "warn") end
 			return
 		end
 		local char = LP.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		local hrp = hum and hum.RootPart
+		local hrp = hum and (hum.RootPart or char:FindFirstChild("HumanoidRootPart"))
 		local tChar = target.Character
 		if not char or not hum or not hrp or not tChar then return end
 		local tHum = tChar:FindFirstChildOfClass("Humanoid")
-		local tHrp = tHum and tHum.RootPart
+		local tHrp = tChar:FindFirstChild("HumanoidRootPart") or (tHum and tHum.RootPart)
 		local tHead = tChar:FindFirstChild("Head")
 		local acc = tChar:FindFirstChildOfClass("Accessory")
 		local tHandle = acc and acc:FindFirstChild("Handle")
-		if tHum and tHum.Sit then
-			if not silent then notify(L("Ошибка", "Error"), L("Цель сидит", "Target is sitting"), "err") end
+		if tHum and tHum.Sit and not silent then
+			notify(L("Ошибка", "Error"), L("Цель сидит", "Target is sitting"), "err")
 			return
 		end
 		local targetPart = nil
@@ -2029,6 +2033,7 @@ do
 		local oldPos = hrp.Velocity.Magnitude < 50 and hrp.CFrame or (Hub._flingOldPos or hrp.CFrame)
 		Hub._flingOldPos = oldPos
 		Hub.activeFlingTarget = target
+		Hub.flingActive = true
 		local cam = Hub.Cache.Camera or workspace.CurrentCamera
 		local bv = nil
 
@@ -2063,6 +2068,7 @@ do
 				if Hub.Unloaded or not hrp.Parent or not hum.Parent or hum.Health <= 0 then break end
 				if not targetPart.Parent or targetPart.Parent ~= tChar or target.Character ~= tChar or not target.Parent then break end
 				local spd = targetPart.Velocity.Magnitude
+				local rootSpd = (tHrp and tHrp.Parent) and tHrp.Velocity.Magnitude or spd
 				local md = tHum and tHum.MoveDirection or Vector3.zero
 				if spd < 50 then
 					ang = ang + 100
@@ -2072,12 +2078,20 @@ do
 					setPos(targetPart, CFrame.new(0, -1.5, 0) + lead, CFrame.Angles(r, 0, 0)); task.wait()
 					setPos(targetPart, CFrame.new(2.25, 1.5, -2.25) + lead, CFrame.Angles(r, 0, 0)); task.wait()
 					setPos(targetPart, CFrame.new(-2.25, -1.5, 2.25) + lead, CFrame.Angles(r, 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, 1.5, 0) + md, CFrame.Angles(r, 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, -1.5, 0) + md, CFrame.Angles(r, 0, 0)); task.wait()
 				else
 					local ws = tHum and tHum.WalkSpeed or 16
 					setPos(targetPart, CFrame.new(0, 1.5, ws), CFrame.Angles(math.rad(90), 0, 0)); task.wait()
 					setPos(targetPart, CFrame.new(0, -1.5, -ws), CFrame.Angles(0, 0, 0)); task.wait()
-					setPos(targetPart, CFrame.new(0, 1.5, spd / 1.25), CFrame.Angles(math.rad(90), 0, 0)); task.wait()
-					setPos(targetPart, CFrame.new(0, -1.5, -spd / 1.25), CFrame.Angles(0, 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, 1.5, ws), CFrame.Angles(math.rad(90), 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, 1.5, rootSpd / 1.25), CFrame.Angles(math.rad(90), 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, -1.5, -rootSpd / 1.25), CFrame.Angles(0, 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, 1.5, rootSpd / 1.25), CFrame.Angles(math.rad(90), 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, -1.5, 0), CFrame.Angles(math.rad(90), 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, -1.5, 0), CFrame.Angles(0, 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, -1.5, 0), CFrame.Angles(math.rad(-90), 0, 0)); task.wait()
+					setPos(targetPart, CFrame.new(0, -1.5, 0), CFrame.Angles(0, 0, 0)); task.wait()
 				end
 			until targetPart.Velocity.Magnitude > 500 or (tHum and tHum.Sit) or (os.clock() - t0) > 2
 		end)
@@ -2101,13 +2115,31 @@ do
 			pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
 			for i = 1, #parts do zeroPartVel(parts[i]) end
 			task.wait()
-		until (hrp.Position - oldPos.Position).Magnitude < 25 or (os.clock() - rt0) > 2.2
+		until (hrp.Position - oldPos.Position).Magnitude < 25 or (os.clock() - rt0) > 2.5
 
 		workspace.FallenPartsDestroyHeight = savedFPDH
 		if Hub.activeFlingTarget == target then Hub.activeFlingTarget = nil end
+		Hub.flingActive = false
 		if not ok then warn("[MOPSI-Hub] Fling error: " .. tostring(err)) end
 	end
 	Hub.flingPlayer = flingPlayer
+
+	local function getLiveFlingTargets()
+		local targets = {}
+		local plrs = Players:GetPlayers()
+		for i = 1, #plrs do
+			local p = plrs[i]
+			if p ~= LP and p.Parent and not Hub._wlSet[p.Name] then
+				local ch = p.Character
+				local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+				if hrp and hum and hum.Health > 0 and not hum.Sit then
+					table.insert(targets, p)
+				end
+			end
+		end
+		return targets
+	end
 
 	FlingSec:AddButton({
 		Title = L("Fling (Выбранный)", "Fling (Selected)"),
@@ -2127,17 +2159,16 @@ do
 			if flingAllBusy then return end
 			flingAllBusy = true
 			task.spawn(function()
-				local targets = {}
-				for plr, info in pairs(Hub.Cache.Players) do
-					if plr ~= LP and plr.Parent and not Hub._wlSet[info.name] and info.hrp and info.hum and info.hum.Health > 0 and not info.hum.Sit then
-						table.insert(targets, plr)
+				local okAll, errAll = pcall(function()
+					local targets = getLiveFlingTargets()
+					for i = 1, #targets do
+						if Hub.Unloaded then break end
+						flingPlayer(targets[i], true)
 					end
-				end
-				for i = 1, #targets do
-					if Hub.Unloaded then break end
-					flingPlayer(targets[i], true)
-				end
+				end)
+				Hub.flingActive = false
 				flingAllBusy = false
+				if not okAll then warn("[MOPSI-Hub] Fling All error: " .. tostring(errAll)) end
 			end)
 		end,
 	})
@@ -2146,6 +2177,8 @@ do
 	local loopFlingToken = 0
 	local loopFlingFeat = Hub.registerFeature("loop_fling_all", function()
 		loopFlingOn = false
+		ENV.LoopFlingAll = false
+		Hub.flingActive = false
 		loopFlingToken = loopFlingToken + 1
 	end)
 	FlingSec:AddToggle({
@@ -2153,23 +2186,23 @@ do
 		Default = false,
 		Callback = function(on)
 			loopFlingOn = on == true
+			ENV.LoopFlingAll = loopFlingOn
 			loopFlingFeat.active = loopFlingOn
 			loopFlingToken = loopFlingToken + 1
 			local myToken = loopFlingToken
 			if not loopFlingOn then return end
 			task.spawn(function()
 				while loopFlingOn and loopFlingToken == myToken and not Hub.Unloaded do
-					local targets = {}
-					for plr, info in pairs(Hub.Cache.Players) do
-						if plr ~= LP and plr.Parent and not Hub._wlSet[info.name] and info.hrp and info.hum and info.hum.Health > 0 and not info.hum.Sit then
-							table.insert(targets, plr)
-						end
-					end
+					local targets = getLiveFlingTargets()
 					for i = 1, #targets do
 						if not loopFlingOn or loopFlingToken ~= myToken or Hub.Unloaded then break end
 						flingPlayer(targets[i], true)
 					end
 					task.wait(0.5)
+				end
+				if loopFlingToken == myToken then
+					ENV.LoopFlingAll = false
+					Hub.flingActive = false
 				end
 			end)
 		end,
@@ -2248,6 +2281,7 @@ do
 
 	local wfFeat = Hub.registerFeature("walk_fling", function()
 		wfMode = nil
+		Hub.walkFlingActive = false
 		wfToken = wfToken + 1
 		recoverWalkFling(wfToken)
 	end)
@@ -2255,6 +2289,7 @@ do
 	local function startWalkFling(mode)
 		if wfRecJob then wfRecJob:Disconnect(); wfRecJob = nil end
 		wfMode = mode
+		Hub.walkFlingActive = true
 		wfFeat.active = true
 		wfToken = wfToken + 1
 		local myTok = wfToken
@@ -2304,15 +2339,31 @@ do
 					end
 					RunService.Stepped:Wait()
 					if wfMode ~= mode or wfToken ~= myTok or Hub.Unloaded then zeroCharVel(char); break end
-					if hrp.Parent and hum.Parent and hum.FloorMaterial ~= Enum.Material.Air and math.abs(hrp.Velocity.Y) < 2 then
-						local nv = origV + Vector3.new(0, nudge, 0)
-						hrp.Velocity = nv
-						pcall(function() hrp.AssemblyLinearVelocity = nv end)
-						nudge = -nudge
+					if hrp.Parent then
+						-- Safety guard: never let a leaked flingV enter the physics step
+						local curV = hrp.AssemblyLinearVelocity or hrp.Velocity
+						if curV and curV.Magnitude > 150 then
+							hrp.Velocity = origV
+							pcall(function()
+								hrp.AssemblyLinearVelocity = origV
+								if torso and torso.Parent then
+									torso.AssemblyLinearVelocity = origV
+									torso.Velocity = origV
+								end
+							end)
+						elseif hum.Parent and hum.FloorMaterial ~= Enum.Material.Air and math.abs(hrp.Velocity.Y) < 2 then
+							local nv = origV + Vector3.new(0, nudge, 0)
+							hrp.Velocity = nv
+							pcall(function() hrp.AssemblyLinearVelocity = nv end)
+							nudge = -nudge
+						end
 					end
 				end
 			end
-			if wfMode == nil and wfToken == myTok then recoverWalkFling(myTok) end
+			if wfMode == nil and wfToken == myTok then
+				Hub.walkFlingActive = false
+				recoverWalkFling(myTok)
+			end
 		end)
 	end
 
@@ -2325,6 +2376,7 @@ do
 				startWalkFling("v1")
 			elseif wfMode == "v1" then
 				wfMode = nil
+				Hub.walkFlingActive = false
 				wfFeat.active = false
 				wfToken = wfToken + 1
 				recoverWalkFling(wfToken)
@@ -2340,6 +2392,7 @@ do
 				startWalkFling("v2")
 			elseif wfMode == "v2" then
 				wfMode = nil
+				Hub.walkFlingActive = false
 				wfFeat.active = false
 				wfToken = wfToken + 1
 				recoverWalkFling(wfToken)
@@ -4821,10 +4874,11 @@ do
 
 	-- Section 5: Транспорт
 	local VehSec = MoveTab:AddSection(L("Транспорт", "Vehicle"))
-	local vehFlyOn, vehFlyJob, vehBV, vehBG = false, nil, nil, nil
+	local vehFlyOn, vehFlyJob, vehBV, vehBG, vehLastLook = false, nil, nil, nil, nil
 	local vehFlyFeat = nil
 	local function stopVehFly()
 		vehFlyOn = false
+		vehLastLook = nil
 		if vehFlyFeat then vehFlyFeat.active = false end
 		if vehFlyJob then vehFlyJob:Disconnect(); vehFlyJob = nil end
 		if vehBV then pcall(function() vehBV:Destroy() end); vehBV = nil end
@@ -4839,30 +4893,60 @@ do
 			stopVehFly()
 			vehFlyOn = true
 			vehFlyFeat.active = true
-			vehFlyJob = Scheduler:bind("Heartbeat", "veh_fly", function()
+			local smoothVel = Vector3.zero
+			vehFlyJob = Scheduler:bind("RenderStepped", "veh_fly", function(dt)
 				if not vehFlyOn or Hub.Unloaded then stopVehFly(); return end
 				local hm = Hub.getActiveHum()
 				local seat = hm and hm.SeatPart
 				if not seat or not seat:IsA("BasePart") then
 					if vehBV then pcall(function() vehBV:Destroy() end); vehBV = nil end
 					if vehBG then pcall(function() vehBG:Destroy() end); vehBG = nil end
+					vehLastLook = nil
+					smoothVel = Vector3.zero
 					return
 				end
 				local root = seat.AssemblyRootPart or seat
+				local okMass, rawMass = pcall(function() return root.AssemblyMass end)
+				local mass = (okMass and type(rawMass) == "number" and rawMass == rawMass and rawMass > 0)
+					and math.clamp(rawMass, 15, 50000) or 100
+				local attached = false
 				if not vehBV or vehBV.Parent ~= root then
 					if vehBV then pcall(function() vehBV:Destroy() end) end
 					vehBV = Instance.new("BodyVelocity")
-					vehBV.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+					vehBV.MaxForce = Vector3.new(mass * 1500, mass * 1500, mass * 1500)
+					vehBV.P = mass * 25
 					vehBV.Velocity = Vector3.zero
 					vehBV.Parent = root
+					attached = true
 				end
 				if not vehBG or vehBG.Parent ~= root then
 					if vehBG then pcall(function() vehBG:Destroy() end) end
+					-- Critically overdamped mass-scaled BodyGyro (eliminates midair spin/oscillation)
 					vehBG = Instance.new("BodyGyro")
-					vehBG.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-					vehBG.P = 9000
+					vehBG.MaxTorque = Vector3.new(mass * 2500, mass * 2500, mass * 2500)
+					vehBG.P = mass * 120
+					vehBG.D = mass * 70
 					vehBG.CFrame = root.CFrame
 					vehBG.Parent = root
+					attached = true
+				end
+				if attached then
+					local rf = root.CFrame.LookVector
+					local rFlat = Vector3.new(rf.X, 0, rf.Z)
+					vehLastLook = rFlat.Magnitude > 0.05 and rFlat.Unit or Vector3.new(0, 0, -1)
+					smoothVel = Vector3.zero
+					pcall(function()
+						root.AssemblyAngularVelocity = Vector3.zero
+						root.RotVelocity = Vector3.zero
+					end)
+				else
+					-- Damp sudden wheel/collision angular spikes
+					pcall(function()
+						local av = root.AssemblyAngularVelocity
+						if av and av.Magnitude > 6 then
+							root.AssemblyAngularVelocity = Vector3.zero
+						end
+					end)
 				end
 				local c = Hub.Cache.Camera or workspace.CurrentCamera
 				local cf = c and c.CFrame or root.CFrame
@@ -4881,8 +4965,25 @@ do
 					mv = cf.LookVector * (fl.Magnitude > 0.01 and hm.MoveDirection:Dot(fl.Unit) or 0)
 						+ cf.RightVector * (fr.Magnitude > 0.01 and hm.MoveDirection:Dot(fr.Unit) or 0)
 				end
-				vehBV.Velocity = mv.Magnitude > 0.01 and (mv.Unit * (tonumber(Settings.VehicleFlySpeed) or 80)) or Vector3.zero
-				vehBG.CFrame = CFrame.new(root.Position, root.Position + Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z))
+				local spd = tonumber(Settings.VehicleFlySpeed) or 80
+				local targetVel = mv.Magnitude > 0.01 and (mv.Unit * spd) or Vector3.zero
+				local step = math.clamp(dt or 0.016, 0.001, 0.1)
+				local alpha = 1 - math.exp(-10 * step)
+				smoothVel = smoothVel + (targetVel - smoothVel) * alpha
+				if targetVel.Magnitude == 0 and smoothVel.Magnitude < 0.25 then
+					smoothVel = Vector3.zero
+				end
+				vehBV.Velocity = smoothVel
+
+				-- Safe horizontal heading (avoids degenerate zero LookVector when looking straight up/down)
+				local flatLook = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+				if flatLook.Magnitude > 0.05 then
+					vehLastLook = flatLook.Unit
+				elseif not vehLastLook then
+					vehLastLook = Vector3.new(0, 0, -1)
+				end
+				local goalCF = CFrame.lookAt(root.Position, root.Position + vehLastLook)
+				vehBG.CFrame = vehBG.CFrame:Lerp(goalCF, 1 - math.exp(-12 * step))
 			end)
 		end,
 	})
@@ -5565,7 +5666,6 @@ do
 	local poseJob = nil
 	local moveWatchJob = nil
 	local randomAnimJob = nil
-	local randomIdleJob = nil
 	local animSpeedConn = nil
 	local animSpeedAnimator = nil
 	local refreshGen = 0
@@ -5574,7 +5674,6 @@ do
 	local poseToggles = {}
 	local animInfoPara = nil
 	local randomAnimToggle = nil
-	local randomIdleToggle = nil
 
 	local function disconnectAnimSpeedHook()
 		if animSpeedConn then
@@ -5701,25 +5800,12 @@ do
 		end
 	end
 
-	local function stopRandomIdle(syncUI)
-		if randomIdleJob then
-			randomIdleJob:Disconnect()
-			randomIdleJob = nil
-		end
-		if syncUI and randomIdleToggle then
-			randomIdleToggle:SetValue(false, true)
-		end
-	end
-
 	local emoteFeat = Hub.registerFeature("anim_emote_state", function()
 		stopActivePose(true)
 		stopEmoteTrack(true)
 	end)
 	local randAnimFeat = Hub.registerFeature("anim_random", function()
 		stopRandomAnim(true)
-	end)
-	local randIdleFeat = Hub.registerFeature("anim_idle_random", function()
-		stopRandomIdle(true)
 	end)
 
 	local function refreshAnimate(speed)
@@ -6213,12 +6299,10 @@ do
 			Title = L("Сбросить анимации", "Reset Animations"),
 			Callback = function()
 				stopRandomAnim(true)
-				stopRandomIdle(true)
 				stopActivePose(true)
 				stopEmoteTrack(true)
 				if emoteFeat then emoteFeat.active = false end
 				if randAnimFeat then randAnimFeat.active = false end
-				if randIdleFeat then randIdleFeat.active = false end
 				Settings.SelectedAnimation = ""
 				Settings.LastEmote = ""
 				Settings.AnimationSpeed = 1
@@ -6413,118 +6497,7 @@ do
 			})
 		end
 
-		-- ==================== Tab: Свои анимации ====================
-		local CustomAnimTab = win:AddTab({ Title = L("Свои анимации", "Custom Anims"), Icon = "sparkles" })
-		local QuickSec = CustomAnimTab:AddSection(L("Быстрая настройка", "Quick Setup"))
-
-		local EMOTE_SLOT_MAP = {
-			["Idle"] = { slot = "idle1", key = "Idle" },
-			["Idle 2"] = { slot = "idle2", key = "Idle2" },
-			["Walk"] = { slot = "walk", key = "Walk" },
-			["Run"] = { slot = "run", key = "Run" },
-			["Jump"] = { slot = "jump", key = "Jump" },
-			["Climb"] = { slot = "climb", key = "Climb" },
-			["Fall"] = { slot = "fall", key = "Fall" },
-			["Swim Idle"] = { slot = "swimidle", key = "SwimIdle" },
-			["Swim"] = { slot = "swim", key = "Swim" },
-			["Wave"] = { slot = "wave", key = "Wave" },
-			["Laugh"] = { slot = "laugh", key = "Laugh" },
-			["Cheer"] = { slot = "cheer", key = "Cheer" },
-			["Point"] = { slot = "point", key = "Point" },
-			["Sit"] = { slot = "sit", key = "Sit" },
-			["Dance"] = { slot = "dance", key = "Dance" },
-			["Dance 2"] = { slot = "dance2", key = "Dance2" },
-			["Dance 3"] = { slot = "dance3", key = "Dance3" },
-		}
-		local EMOTE_SLOT_OPTIONS = {
-			"Idle", "Idle 2", "Walk", "Run", "Jump", "Climb", "Fall",
-			"Swim Idle", "Swim", "Wave", "Laugh", "Cheer", "Point",
-			"Sit", "Dance", "Dance 2", "Dance 3",
-		}
-
-		QuickSec:AddDropdown({
-			Title = L("Эмоции (Анимация)", "Emote to Slot"),
-			Options = EMOTE_SLOT_OPTIONS,
-			Searchable = true,
-			SearchPlaceholder = L("Поиск слота...", "Search slot..."),
-			Callback = function(choice)
-				local map = EMOTE_SLOT_MAP[choice]
-				if not map then return end
-				local emoteId = Settings.LastEmote ~= "" and EMOTES[Settings.LastEmote] or nil
-				if not emoteId then
-					notify(L("Ошибка!", "Error!"), L("Сначала выберите эмоцию во вкладке «Анимации»!", "Select an emote in the Animations tab first!"), "err")
-					return
-				end
-				applySlot(map.slot, emoteId)
-				refreshAnimate(Settings.AnimationSpeed)
-				Settings.CustomAnim[map.key] = toNumericId(emoteId)
-				Settings.SelectedAnimation = "Custom"
-				Hub:SaveConfig()
-				updateInfo()
-				notify(L("Свои анимации", "Custom Anims"), choice .. " = " .. Settings.LastEmote, "ok", 2.5)
-			end,
-		})
-
-		randomIdleToggle = QuickSec:AddToggle({
-			Title = L("Случайная анимация покоя", "Random Idle Animation"),
-			Default = false,
-			Callback = function(on)
-				if on then
-					stopRandomIdle(false)
-					if randIdleFeat then randIdleFeat.active = true end
-					local function applyRandIdle()
-						local _, pack = getRandomPack()
-						if not pack then return end
-						local _, _, animate = getCharAnimRefs()
-						if not animate then return end
-						setFolderAnimId(animate, "idle", "Animation1", pack.Idle)
-						setFolderAnimId(animate, "idle", "Animation2", pack.Idle2)
-						setIdleWeights(animate, pack.Weight or 9, pack.Weight2 or 1)
-						setFolderAnimId(animate, "pose", nil, pack.Idle3)
-					end
-					applyRandIdle()
-					randomIdleJob = Scheduler:bind("Heartbeat", "anim_idle_random", function()
-						if Hub.Unloaded then stopRandomIdle(false); return end
-						applyRandIdle()
-					end, 0.33)
-				else
-					stopRandomIdle(false)
-					if randIdleFeat then randIdleFeat.active = false end
-				end
-			end,
-		})
-
-		QuickSec:AddButton({
-			Title = L("Выбрать случайные анимации из эмоций", "Randomize All From Emotes"),
-			Callback = function()
-				if #EMOTE_NAMES == 0 then return end
-				local function rnd()
-					return toNumericId(EMOTES[EMOTE_NAMES[math.random(1, #EMOTE_NAMES)]])
-				end
-				local ca = Settings.CustomAnim
-				ca.Idle = rnd()
-				ca.Idle2 = rnd()
-				ca.Idle3 = rnd()
-				ca.Walk = rnd()
-				ca.Run = rnd()
-				ca.Jump = rnd()
-				ca.Climb = rnd()
-				ca.Fall = rnd()
-				ca.Swim = rnd()
-				ca.SwimIdle = rnd()
-				ca.Name = "Emotes"
-				Settings.SelectedAnimation = "Custom"
-				stopActivePose(true)
-				stopEmoteTrack(true)
-				applyPack(ca)
-				refreshAnimate(Settings.AnimationSpeed)
-				Hub:SaveConfig()
-				updateInfo()
-				notify(L("Свои анимации", "Custom Anims"), L("Случайные эмоции применены!", "Random emotes applied!"), "ok")
-			end,
-		})
-
-		local SlotSec = CustomAnimTab:AddSection(L("Слоты анимаций", "Animation Slots"))
+		local SlotSec = AnimTab:AddSection(L("Слоты анимаций", "Animation Slots"))
 		local PACK_SLOTS = {
 			{ title = L("Установить Idle1", "Set Idle1"), slot = "idle1", key = "Idle", field = "Idle" },
 			{ title = L("Установить Idle2", "Set Idle2"), slot = "idle2", key = "Idle2", field = "Idle2" },
@@ -9652,7 +9625,7 @@ do
 				local speedLim = math.max(165, (tonumber(Settings.WalkSpeed) or 16) * 2 + 50)
 				local fell = hrp.Position.Y <= minY
 				local flung = not Settings.AutoFarm and not (Hub.isFlyOn and Hub.isFlyOn())
-					and not Settings.CFrameFly and not ENV.LoopFlingAll
+					and not Settings.CFrameFly and not ENV.LoopFlingAll and not Hub.flingActive and not Hub.walkFlingActive
 					and (lMag > speedLim or (not Settings.Spin and aMag > 45))
 				if (fell or flung) and safeCF and (os.clock() - lastSaveBack) > 0.35 then
 					lastSaveBack = os.clock()
@@ -9764,7 +9737,7 @@ do
 			end))
 			afJob = Scheduler:bind("Stepped", "anti_fling", function()
 				if Hub.Unloaded or not Settings.AntiFling then stopAntiFling(); return end
-				if ENV.LoopFlingAll then
+				if ENV.LoopFlingAll or Hub.flingActive or Hub.walkFlingActive then
 					if not afSuspended then
 						afSuspended = true
 						restoreAllAf()
@@ -10027,14 +10000,28 @@ do
 			nfFeat.active = true
 			nfHB = Scheduler:bind("Heartbeat", "no_fall_hb", function()
 				if Hub.Unloaded or not Settings.NoFallDamage then stopNoFall(); return end
+				-- Do NOT capture or replay extreme Walk-Fling/Fling velocities!
+				if Hub.walkFlingActive or Hub.flingActive or ENV.LoopFlingAll then
+					nfSavedVel = nil
+					return
+				end
 				local root = Hub.getActiveHRP()
 				if not root then return end
+				local lv = root.AssemblyLinearVelocity or root.Velocity
+				if lv and lv.Magnitude > 500 then
+					nfSavedVel = nil
+					return
+				end
 				nfRoot = root
-				nfSavedVel = root.AssemblyLinearVelocity or root.Velocity
+				nfSavedVel = lv
 				pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
 			end)
 			nfRS = Scheduler:bind("RenderStepped", "no_fall_rs", function()
 				if Hub.Unloaded or not Settings.NoFallDamage then stopNoFall(); return end
+				if Hub.walkFlingActive or Hub.flingActive or ENV.LoopFlingAll then
+					nfSavedVel = nil
+					return
+				end
 				if nfSavedVel and nfRoot and nfRoot.Parent then
 					pcall(function() nfRoot.AssemblyLinearVelocity = nfSavedVel end)
 				end
