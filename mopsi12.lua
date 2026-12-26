@@ -10721,47 +10721,6 @@ SysSec:AddInput({
 })
 
 SysSec:AddButton({
-	Title = L("Сохранить текущие анимации", "Save Current Animations"),
-	Callback = function()
-		local anim = Hub.Cache.Animate or (Hub.Cache.Character and Hub.Cache.Character:FindFirstChild("Animate"))
-		if not anim then
-			notify(L("Ошибка", "Error"), L("Персонаж или Animate не найдены", "Character or Animate not found"), "err")
-			return
-		end
-		local out = { "local Animate = game:GetService('Players').LocalPlayer.Character.Animate" }
-		local function grab(expr, folderName, childName)
-			local folder = anim:FindFirstChild(folderName)
-			local obj = folder and (childName and folder:FindFirstChild(childName) or folder:FindFirstChildOfClass("Animation"))
-			if obj and obj:IsA("Animation") then
-				table.insert(out, expr .. " = '" .. obj.AnimationId .. "'")
-			end
-		end
-		grab("Animate.idle.Animation1.AnimationId", "idle", "Animation1")
-		grab("Animate.idle.Animation2.AnimationId", "idle", "Animation2")
-		grab("Animate.run:FindFirstChildOfClass('Animation').AnimationId", "run")
-		grab("Animate.walk:FindFirstChildOfClass('Animation').AnimationId", "walk")
-		grab("Animate.jump:FindFirstChildOfClass('Animation').AnimationId", "jump")
-		grab("Animate.climb:FindFirstChildOfClass('Animation').AnimationId", "climb")
-		grab("Animate.fall:FindFirstChildOfClass('Animation').AnimationId", "fall")
-		grab("Animate.swim:FindFirstChildOfClass('Animation').AnimationId", "swim")
-		grab("Animate.swimidle:FindFirstChildOfClass('Animation').AnimationId", "swimidle")
-		local code = table.concat(out, "\n")
-		if CAP.hasFS then
-			local fname = LP.Name .. "_Animations_" .. tostring(math.random(100000, 999999)) .. ".lua"
-			if pcall(writefile, fname, code) then
-				notify(L("Анимации", "Animations"), L("Сохранено: ", "Saved: ") .. fname, "ok")
-				return
-			end
-		end
-		if setClip(code) then
-			notify(L("Анимации", "Animations"), L("Скопировано в буфер обмена!", "Copied to clipboard!"), "ok")
-		else
-			notify(L("Ошибка", "Error"), L("Недоступны writefile и буфер обмена", "writefile and clipboard unavailable"), "err")
-		end
-	end,
-})
-
-SysSec:AddButton({
 	Title = L("Сбросить настройки", "Reset Settings"),
 	Callback = function()
 		local removed = false
@@ -10793,6 +10752,32 @@ SysSec:AddButton({
 -- ============================================================================
 -- 17. Finish Bootstrap
 -- ============================================================================
+
+do
+	local TAB_ORDER = {
+		[L("Главная", "Home")] = 1,
+		[L("Избранное", "Favorites")] = 2,
+		[L("Движение", "Movement")] = 3,
+		[L("Другое", "Misc")] = 4,
+		[L("Визуал", "Visual")] = 5,
+		[L("Троллинг", "Trolling")] = 6,
+		[L("Анимации", "Animations")] = 7,
+		["MM2"] = 8,
+		["BABFT"] = 9,
+		[L("Настройки", "Settings")] = 10,
+	}
+	if win and type(win.Tabs) == "table" and #win.Tabs > 1 then
+		table.sort(win.Tabs, function(a, b)
+			local oa = TAB_ORDER[a.Title] or 100
+			local ob = TAB_ORDER[b.Title] or 100
+			if oa ~= ob then return oa < ob end
+			return a.Title < b.Title
+		end)
+		if type(win._refreshHeaderWidths) == "function" then
+			win:_refreshHeaderWidths()
+		end
+	end
+end
 
 ENV.MOPSI_LOADING = nil
 ENV.AlreadyLoaded = true
