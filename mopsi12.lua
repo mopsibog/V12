@@ -582,7 +582,7 @@ local function captureOriginals()
 	captureOrigAnims(Hub.Cache.Character or LP.Character)
 end
 
-local function rebuildPlayerLabels()
+local function rebuildPlayerLabels(skipNotify)
 	local labels = {}
 	for plr, info in pairs(Hub.Cache.Players) do
 		if plr ~= LP and plr.Parent then
@@ -591,9 +591,12 @@ local function rebuildPlayerLabels()
 	end
 	table.sort(labels)
 	Hub.Cache.PlayerLabels = labels
-	for i = 1, #Hub._playerListeners do
-		pcall(Hub._playerListeners[i], labels)
+	if not skipNotify then
+		for i = 1, #Hub._playerListeners do
+			pcall(Hub._playerListeners[i], labels)
+		end
 	end
+	return labels
 end
 
 local function trackPlayer(plr)
@@ -778,21 +781,17 @@ local DEFAULT_SETTINGS = {
 	CFrameFly = false,
 	CFrameFlySpeed = 60,
 	Noclip = false,
-	Platform = false,
 	InfJump = false,
 	BunnyHop = false,
 	FrogJump = false,
 	FrogPower = 60,
 	WallClimb = false,
-	WalkOnWater = false,
-	NoWater = false,
 	VehicleFlySpeed = 80,
 	VehicleSpeed = 100,
 	ClickTeleport = false,
 	-- Animations (R15)
 	SelectedAnimation = "",
 	LastEmote = "",
-	AnimationSpeed = 1,
 	EmoteMovePlayback = true,
 	CustomAnim = {
 		Name = "",
@@ -1623,14 +1622,12 @@ FavSec:AddParagraph({
 })
 
 local FavCtrlSec = FavTab:AddSection(L("Управление", "Controls"))
-local showHotkeysSetToggle = nil
-local showHotkeysFavToggle = FavCtrlSec:AddToggle({
+FavCtrlSec:AddToggle({
 	Title = L("Показывать плавающие хоткеи", "Show Floating Hotkeys"),
 	Default = Settings.HideHotkeys ~= true,
 	Callback = function(v)
 		Settings.HideHotkeys = not (v == true)
 		ui:SetHideHotkeys(Settings.HideHotkeys)
-		if showHotkeysSetToggle then showHotkeysSetToggle:SetValue(v == true, true) end
 		Hub:SaveConfig()
 	end,
 })
@@ -1716,6 +1713,9 @@ do
 		Options = Hub.Cache.PlayerLabels,
 		Default = "",
 		Searchable = true,
+		GetOptions = function()
+			return rebuildPlayerLabels(true)
+		end,
 		Callback = function(label)
 			local plr = Hub.parsePlayerFromLabel(label)
 			Hub.setTargetHighlight(plr)
@@ -1725,13 +1725,6 @@ do
 		if targetDD then targetDD:SetOptions(labels) end
 	end)
 
-	TargetSec:AddButton({
-		Title = L("Обновить список игроков", "Refresh Player List"),
-		Callback = function()
-			rebuildPlayerLabels()
-			notify(L("Игроки", "Players"), L("Список обновлён: ", "List refreshed: ") .. tostring(#Hub.Cache.PlayerLabels), "info", 2)
-		end,
-	})
 	TargetSec:AddToggle({
 		Title = L("Подсветка цели", "Target Highlight"),
 		Default = Settings.TargetHighlight ~= false,
@@ -4353,51 +4346,6 @@ do
 	})
 	if Settings.Noclip then startNoclip() end
 
-	-- Platform
-	local platPart, platJob, platY = nil, nil, nil
-	local platFeat = nil
-	local function stopPlatform()
-		if platFeat then platFeat.active = false end
-		if platJob then platJob:Disconnect(); platJob = nil end
-		if platPart then pcall(function() platPart:Destroy() end); platPart = nil end
-		platY = nil
-	end
-	platFeat = Hub.registerFeature("platform", stopPlatform)
-	local function startPlatform()
-		stopPlatform()
-		platFeat.active = true
-		local hrp = Hub.getActiveHRP()
-		platPart = Instance.new("Part")
-		platPart.Name = "MOPSI12_Platform"
-		platPart.Size = Vector3.new(300, 1, 300)
-		platPart.Transparency = 1
-		platPart.Anchored = true
-		platPart.CanCollide = true
-		platPart.Parent = workspace
-		if hrp then
-			platY = (hrp.Position.Y - hrp.Size.Y * 0.5) - 0.5
-			platPart.Position = Vector3.new(hrp.Position.X, platY, hrp.Position.Z)
-		end
-		platJob = Scheduler:bind("Heartbeat", "platform", function()
-			if not Settings.Platform or Hub.Unloaded or not platPart or not platPart.Parent then stopPlatform(); return end
-			local h = Hub.getActiveHRP()
-			if h then
-				if platY == nil then platY = (h.Position.Y - h.Size.Y * 0.5) - 0.5 end
-				platPart.Position = Vector3.new(h.Position.X, platY, h.Position.Z)
-			end
-		end)
-	end
-	FlySec:AddToggle({
-		Title = "Platform",
-		Default = Settings.Platform == true,
-		Callback = function(on)
-			Settings.Platform = on == true
-			if on then startPlatform() else stopPlatform() end
-			Hub:SaveConfig()
-		end,
-	})
-	if Settings.Platform then startPlatform() end
-
 	-- Air Walk
 	local awOn, awJob, awJumpConn, awPart, awY = false, nil, nil, nil, nil
 	local awFeat = nil
@@ -4731,147 +4679,6 @@ do
 		end,
 	})
 
-	-- Walk on Water (10Hz throttled ReadVoxels instead of 60-120Hz!)
-	local wwJob, wwFloor = nil, nil
-	local wwFeat = nil
-	local function stopWalkWater()
-		if wwFeat then wwFeat.active = false end
-		if wwJob then wwJob:Disconnect(); wwJob = nil end
-		if wwFloor then pcall(function() wwFloor:Destroy() end); wwFloor = nil end
-		local hm = Hub.getActiveHum()
-		if hm then pcall(function() hm:SetStateEnabled(Enum.HumanoidStateType.Swimming, true) end) end
-	end
-	wwFeat = Hub.registerFeature("walk_on_water", stopWalkWater)
-	local function syncWalkWater()
-		stopWalkWater()
-		if not Settings.WalkOnWater then return end
-		wwFeat.active = true
-		wwFloor = Instance.new("Part")
-		wwFloor.Name = "MOPSI12_WaterFloor"
-		wwFloor.Size = Vector3.new(12, 1, 12)
-		wwFloor.Transparency = 1
-		wwFloor.Anchored = true
-		wwFloor.CanCollide = false
-		wwFloor.Parent = workspace
-		wwJob = Scheduler:bind("Heartbeat", "walk_on_water", function()
-			if Hub.Unloaded or not Settings.WalkOnWater then stopWalkWater(); return end
-			local hm = Hub.getActiveHum()
-			local h = Hub.getActiveHRP()
-			if not hm or not h then return end
-			pcall(function()
-				hm:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
-				if hm:GetState() == Enum.HumanoidStateType.Swimming then hm:ChangeState(Enum.HumanoidStateType.Running) end
-			end)
-			local terrain = workspace.Terrain
-			if not terrain then return end
-			local px = math.floor(h.Position.X / 4) * 4
-			local py = math.floor(h.Position.Y / 4) * 4
-			local pz = math.floor(h.Position.Z / 4) * 4
-			local reg = Region3.new(Vector3.new(px - 4, py - 24, pz - 4), Vector3.new(px + 8, py + 24, pz + 8)):ExpandToGrid(4)
-			local okV, mats = pcall(function() return terrain:ReadVoxels(reg, 4) end)
-			local topY = nil
-			if okV and type(mats) == "table" and mats.Size then
-				local regMinY = reg.CFrame.Position.Y - reg.Size.Y * 0.5
-				local sx, sy, sz = mats.Size.X, mats.Size.Y, mats.Size.Z
-				for y = sy, 1, -1 do
-					local hit = false
-					for x = 1, sx do
-						for z = 1, sz do
-							if mats[x][y][z] == Enum.Material.Water then hit = true; break end
-						end
-						if hit then break end
-					end
-					if hit then topY = regMinY + y * 4; break end
-				end
-			end
-			if wwFloor and wwFloor.Parent then
-				if topY then
-					wwFloor.CanCollide = true
-					wwFloor.Position = Vector3.new(h.Position.X, topY - 0.5, h.Position.Z)
-					local fo = (h.Size.Y * 0.5) + (hm.RigType == Enum.HumanoidRigType.R15 and hm.HipHeight or 2)
-					if h.Position.Y < topY + fo - 0.4 then
-						h.CFrame = CFrame.new(h.Position.X, topY + fo + 0.2, h.Position.Z) * (h.CFrame - h.CFrame.Position)
-					end
-				else
-					wwFloor.CanCollide = false
-				end
-			end
-		end, 10)
-	end
-	WaterSec:AddToggle({
-		Title = "Walk on Water",
-		Default = Settings.WalkOnWater == true,
-		Callback = function(on) Settings.WalkOnWater = on == true; syncWalkWater(); Hub:SaveConfig() end,
-	})
-	if Settings.WalkOnWater then syncWalkWater() end
-
-	-- No Water (10Hz ReadVoxels + JumpRequest only while ON)
-	local nwJob, nwJumpConn = nil, nil
-	local nwFeat = nil
-	local function stopNoWater()
-		if nwFeat then nwFeat.active = false end
-		if nwJob then nwJob:Disconnect(); nwJob = nil end
-		if nwJumpConn then nwJumpConn:Disconnect(); nwJumpConn = nil end
-		local hm = Hub.getActiveHum()
-		if hm then pcall(function() hm:SetStateEnabled(Enum.HumanoidStateType.Swimming, true) end) end
-	end
-	nwFeat = Hub.registerFeature("no_water", stopNoWater)
-	local function syncNoWater()
-		stopNoWater()
-		if not Settings.NoWater then return end
-		nwFeat.active = true
-		local lastJump, lastCheck, inWater = 0, 0, false
-		nwJumpConn = UserInputService.JumpRequest:Connect(function()
-			if Settings.NoWater then lastJump = os.clock() end
-		end)
-		nwJob = Scheduler:bind("Heartbeat", "no_water", function(dt)
-			if Hub.Unloaded or not Settings.NoWater then stopNoWater(); return end
-			local hm = Hub.getActiveHum()
-			local h = Hub.getActiveHRP()
-			if hm then
-				pcall(function()
-					hm:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
-					if hm:GetState() == Enum.HumanoidStateType.Swimming then
-						hm:ChangeState(hm.FloorMaterial ~= Enum.Material.Air and Enum.HumanoidStateType.Running or Enum.HumanoidStateType.Freefall)
-					end
-				end)
-			end
-			if not hm or not h or flyOn then return end
-			local now = os.clock()
-			local terrain = workspace.Terrain
-			if terrain and (now - lastCheck) >= 0.1 then
-				lastCheck = now
-				local p = h.Position
-				local gx, gy, gz = math.floor(p.X / 4) * 4, math.floor(p.Y / 4) * 4, math.floor(p.Z / 4) * 4
-				local reg = Region3.new(Vector3.new(gx, gy, gz), Vector3.new(gx + 4, gy + 4, gz + 4))
-				local okR, mats = pcall(function() return terrain:ReadVoxels(reg, 4) end)
-				inWater = okR and type(mats) == "table" and mats[1] and mats[1][1] and mats[1][1][1] == Enum.Material.Water or false
-			end
-			if inWater then
-				local v = h.AssemblyLinearVelocity
-				local vx, vy, vz = v.X, v.Y, v.Z
-				local changed = false
-				if hm.FloorMaterial == Enum.Material.Air and (now - lastJump) > 0.35 then
-					vy = math.max(vy - workspace.Gravity * 0.65 * (dt or 0.016), -55)
-					changed = true
-				end
-				local md = hm.MoveDirection
-				if md.Magnitude > 0.05 and Vector3.new(vx, 0, vz).Magnitude < hm.WalkSpeed * 0.92 then
-					local flat = Vector3.new(md.X, 0, md.Z).Unit * hm.WalkSpeed
-					vx, vz = flat.X, flat.Z
-					changed = true
-				end
-				if changed then h.AssemblyLinearVelocity = Vector3.new(vx, vy, vz) end
-			end
-		end)
-	end
-	WaterSec:AddToggle({
-		Title = "No Water",
-		Default = Settings.NoWater == true,
-		Callback = function(on) Settings.NoWater = on == true; syncNoWater(); Hub:SaveConfig() end,
-	})
-	if Settings.NoWater then syncNoWater() end
-
 	-- Section 5: Транспорт
 	local VehSec = MoveTab:AddSection(L("Транспорт", "Vehicle"))
 	local vehFlyOn, vehFlyJob, vehBV, vehBG, vehLastLook = false, nil, nil, nil, nil
@@ -5109,13 +4916,6 @@ do
 		end,
 	})
 	if Settings.ClickTeleport then syncClickTP() end
-	TpSec:AddButton({
-		Title = "Skydive",
-		Callback = function()
-			local hrp = Hub.getActiveHRP()
-			if hrp then hrp.CFrame = hrp.CFrame + Vector3.new(0, 500, 0) end
-		end,
-	})
 
 	-- Section 7: Точки телепорта
 	local WpSec = MoveTab:AddSection(L("Точки телепорта", "Waypoints"))
@@ -5649,74 +5449,17 @@ do
 		end)
 	end
 
-	local function adjustPlayingSpeed(animator, spd)
-		if not animator then return end
-		pcall(function()
-			local tracks = animator:GetPlayingAnimationTracks()
-			for i = 1, #tracks do
-				tracks[i]:AdjustSpeed(spd)
-			end
-		end)
-	end
-
 	local activeEmoteTrack = nil
 	local activeAnimObj = nil
 	local activePoseName = nil
 	local poseGen = 0
 	local poseJob = nil
 	local moveWatchJob = nil
-	local randomAnimJob = nil
-	local animSpeedConn = nil
-	local animSpeedAnimator = nil
 	local refreshGen = 0
 	local hipModified = false
 	local savedHipHeight = 2.0
 	local poseToggles = {}
 	local animInfoPara = nil
-	local randomAnimToggle = nil
-
-	local function disconnectAnimSpeedHook()
-		if animSpeedConn then
-			pcall(function() animSpeedConn:Disconnect() end)
-			animSpeedConn = nil
-		end
-		animSpeedAnimator = nil
-	end
-
-	local function syncAnimSpeedHook()
-		local spd = tonumber(Settings.AnimationSpeed)
-		if spd == nil then spd = 1 end
-		if Hub.Unloaded or spd == 1 then
-			disconnectAnimSpeedHook()
-			return
-		end
-		local _, _, _, animator = getCharAnimRefs()
-		if not animator then
-			disconnectAnimSpeedHook()
-			return
-		end
-		if animSpeedConn and animSpeedAnimator == animator then return end
-		disconnectAnimSpeedHook()
-		local ok, conn = pcall(function()
-			return animator.AnimationPlayed:Connect(function(track)
-				if Hub.Unloaded or activePoseName then return end
-				local curSpd = tonumber(Settings.AnimationSpeed) or 1
-				if curSpd == 1 then return end
-				pcall(function() track:AdjustSpeed(curSpd) end)
-				task.defer(function()
-					if not Hub.Unloaded and not activePoseName and track then
-						local s2 = tonumber(Settings.AnimationSpeed) or 1
-						if s2 ~= 1 then pcall(function() track:AdjustSpeed(s2) end) end
-					end
-				end)
-			end)
-		end)
-		if ok and conn then
-			animSpeedConn = conn
-			animSpeedAnimator = animator
-		end
-	end
-	CoreScope:addFn(disconnectAnimSpeedHook)
 
 	local function stopMoveWatch()
 		if moveWatchJob then
@@ -5753,9 +5496,7 @@ do
 			extra = " // " .. L("Эмоция: ", "Emote: ") .. Settings.LastEmote
 		end
 		animInfoPara:SetContent(
-			L("Выбрано: ", "Selected: ") .. sel ..
-			" // " .. L("Скорость: ", "Speed: ") .. tostring(Settings.AnimationSpeed) ..
-			extra
+			L("Выбрано: ", "Selected: ") .. sel .. extra
 		)
 	end
 
@@ -5790,25 +5531,12 @@ do
 		end
 	end
 
-	local function stopRandomAnim(syncUI)
-		if randomAnimJob then
-			randomAnimJob:Disconnect()
-			randomAnimJob = nil
-		end
-		if syncUI and randomAnimToggle then
-			randomAnimToggle:SetValue(false, true)
-		end
-	end
-
 	local emoteFeat = Hub.registerFeature("anim_emote_state", function()
 		stopActivePose(true)
 		stopEmoteTrack(true)
 	end)
-	local randAnimFeat = Hub.registerFeature("anim_random", function()
-		stopRandomAnim(true)
-	end)
 
-	local function refreshAnimate(speed)
+	local function refreshAnimate()
 		local _, hum, animate, animator = getCharAnimRefs()
 		if not hum or not animate then return end
 		refreshGen = refreshGen + 1
@@ -5819,13 +5547,13 @@ do
 			-- Wait 1 full frame so Roblox terminates the previous Animate thread & clears stopped tracks
 			task.wait()
 			if Hub.Unloaded or myGen ~= refreshGen then return end
-			local _, curHum, curAnim, curAnimator = getCharAnimRefs()
+			local _, curHum, curAnim = getCharAnimRefs()
 			if not curHum or not curAnim then return end
 			curAnim.Disabled = false
 			-- Wait 1 frame for the fresh Animate thread to initialize & read updated AnimationIds
 			task.wait()
 			if Hub.Unloaded or myGen ~= refreshGen then return end
-			local _, h2, _, a2 = getCharAnimRefs()
+			local _, h2 = getCharAnimRefs()
 			if h2 and h2.Parent then
 				local savedWS = h2.WalkSpeed
 				if savedWS ~= 0 then
@@ -5835,9 +5563,6 @@ do
 						h2.WalkSpeed = savedWS
 					end
 				end
-			end
-			if a2 then
-				adjustPlayingSpeed(a2, speed or Settings.AnimationSpeed or 1)
 			end
 		end)
 	end
@@ -5950,15 +5675,12 @@ do
 					Weight2 = ca.Weight2 or 1,
 				})
 				applyCustomExtras(ca)
-				refreshAnimate(Settings.AnimationSpeed)
+				refreshAnimate()
 			end
 		elseif ANIM_PACKS[sel] then
 			applyPack(ANIM_PACKS[sel])
 			applyCustomExtras(Settings.CustomAnim)
-			refreshAnimate(Settings.AnimationSpeed)
-		end
-		if animator and Settings.AnimationSpeed ~= 1 then
-			adjustPlayingSpeed(animator, Settings.AnimationSpeed)
+			refreshAnimate()
 		end
 	end
 
@@ -5966,7 +5688,7 @@ do
 		local _, _, animate = getCharAnimRefs()
 		if not animate then return end
 		applyOrigAnims(animate, Hub.Cache.OrigAnims)
-		refreshAnimate(1)
+		refreshAnimate()
 	end
 
 	local function startMoveWatchIfNeeded()
@@ -6026,7 +5748,6 @@ do
 			animate.Disabled = true
 		end
 		stopAllTracks(animator)
-		local initSpd = isPose and 1 or (Settings.AnimationSpeed or 1)
 		local track = nil
 		local animObj = nil
 		local ok = pcall(function()
@@ -6035,9 +5756,9 @@ do
 			track = animator:LoadAnimation(animObj)
 			setHighestPriority(track)
 			track.Looped = true
-			track:Play(0, 1, initSpd)
+			track:Play(0, 1, 1)
 			pcall(function() track:AdjustWeight(1, 0) end)
-			track:AdjustSpeed(initSpd)
+			track:AdjustSpeed(1)
 		end)
 		if not ok or not track then
 			if animObj then pcall(function() animObj:Destroy() end) end
@@ -6057,12 +5778,11 @@ do
 				while not Hub.Unloaded and emoteGen == myEmoteGen and activeEmoteTrack == track do
 					if track.Length and track.Length > 0 then
 						if not isPose then
-							local s = Settings.AnimationSpeed or 1
 							pcall(function()
 								setHighestPriority(track)
-								if not track.IsPlaying then track:Play(0, 1, s) end
+								if not track.IsPlaying then track:Play(0, 1, 1) end
 								pcall(function() track:AdjustWeight(1, 0) end)
-								track:AdjustSpeed(s)
+								track:AdjustSpeed(1)
 							end)
 						end
 						break
@@ -6095,12 +5815,6 @@ do
 		return nil
 	end
 
-	local function getRandomPack()
-		if #PACK_NAMES == 0 then return nil, nil end
-		local k = PACK_NAMES[math.random(1, #PACK_NAMES)]
-		return k, ANIM_PACKS[k]
-	end
-
 	local function setTrackPct(track, pct, spd)
 		if not track then return false end
 		local applied = false
@@ -6125,7 +5839,6 @@ do
 	table.insert(Hub._charListeners, function()
 		if Hub.Unloaded then return end
 		activeEmoteTrack = nil
-		disconnectAnimSpeedHook()
 		if activeAnimObj then
 			local ao = activeAnimObj
 			activeAnimObj = nil
@@ -6142,23 +5855,13 @@ do
 			task.delay(0.25, function()
 				if not Hub.Unloaded then
 					applySavedSelection()
-					syncAnimSpeedHook()
 				end
-			end)
-		elseif (tonumber(Settings.AnimationSpeed) or 1) ~= 1 then
-			task.delay(0.15, function()
-				if not Hub.Unloaded then syncAnimSpeedHook() end
 			end)
 		end
 		updateInfo()
 	end)
 
-	-- Auto-apply saved animation pack / speed hook on load (safe, non-blocking)
-	if (tonumber(Settings.AnimationSpeed) or 1) ~= 1 then
-		task.defer(function()
-			if not Hub.Unloaded then syncAnimSpeedHook() end
-		end)
-	end
+	-- Auto-apply saved animation pack on load (safe, non-blocking)
 	if Settings.SelectedAnimation ~= "" and isR15() then
 		task.defer(function()
 			if not Hub.Unloaded then applySavedSelection() end
@@ -6223,65 +5926,8 @@ do
 				Settings.SelectedAnimation = name
 				Hub:SaveConfig()
 				applyPack(ANIM_PACKS[name])
-				refreshAnimate(Settings.AnimationSpeed)
+				refreshAnimate()
 				updateInfo()
-			end,
-		})
-
-		EmoteSec:AddInput({
-			Title = L("Играть анимацию (ID)", "Play Animation (ID)"),
-			Placeholder = L("ID анимации", "Animation ID"),
-			ClearOnFocus = false,
-			Callback = function(val)
-				if type(val) ~= "string" or val:match("^%s*$") then return end
-				Settings.LastEmote = ""
-				Hub:SaveConfig()
-				local tr = playEmoteById(val, false)
-				if not tr then
-					notify(L("Анимации", "Animations"), L("Неверный ID анимации", "Invalid animation ID"), "err")
-				end
-			end,
-		})
-
-		randomAnimToggle = EmoteSec:AddToggle({
-			Title = L("Случайная анимация", "Random Animation"),
-			Default = false,
-			Callback = function(on)
-				if on then
-					stopRandomAnim(false)
-					if randAnimFeat then randAnimFeat.active = true end
-					local function pickAndApply()
-						local k, pack = getRandomPack()
-						if not pack then return end
-						stopActivePose(true)
-						stopEmoteTrack(true)
-						Settings.CustomAnim.Name = k
-						Settings.CustomAnim.Idle = toNumericId(pack.Idle)
-						Settings.CustomAnim.Idle2 = toNumericId(pack.Idle2)
-						Settings.CustomAnim.Idle3 = toNumericId(pack.Idle3)
-						Settings.CustomAnim.Walk = toNumericId(pack.Walk)
-						Settings.CustomAnim.Run = toNumericId(pack.Run)
-						Settings.CustomAnim.Jump = toNumericId(pack.Jump)
-						Settings.CustomAnim.Climb = toNumericId(pack.Climb)
-						Settings.CustomAnim.Fall = toNumericId(pack.Fall)
-						Settings.CustomAnim.Swim = toNumericId(pack.Swim)
-						Settings.CustomAnim.SwimIdle = toNumericId(pack.SwimIdle)
-						Settings.CustomAnim.Weight = pack.Weight or 9
-						Settings.CustomAnim.Weight2 = pack.Weight2 or 1
-						Settings.SelectedAnimation = "Custom"
-						applyPack(pack)
-						refreshAnimate(Settings.AnimationSpeed)
-						updateInfo()
-					end
-					pickAndApply()
-					randomAnimJob = Scheduler:bind("Heartbeat", "anim_random", function()
-						if Hub.Unloaded then stopRandomAnim(false); return end
-						pickAndApply()
-					end, 0.16)
-				else
-					stopRandomAnim(false)
-					if randAnimFeat then randAnimFeat.active = false end
-				end
 			end,
 		})
 
@@ -6298,63 +5944,16 @@ do
 		EmoteSec:AddButton({
 			Title = L("Сбросить анимации", "Reset Animations"),
 			Callback = function()
-				stopRandomAnim(true)
 				stopActivePose(true)
 				stopEmoteTrack(true)
 				if emoteFeat then emoteFeat.active = false end
-				if randAnimFeat then randAnimFeat.active = false end
 				Settings.SelectedAnimation = ""
 				Settings.LastEmote = ""
-				Settings.AnimationSpeed = 1
-				disconnectAnimSpeedHook()
 				Settings.CustomAnim = deepCopy(DEFAULT_SETTINGS.CustomAnim)
 				Hub:SaveConfig()
 				restoreOriginalAnims()
 				updateInfo()
 				notify(L("Анимации", "Animations"), L("Анимации сброшены", "Animations reset"), "ok")
-			end,
-		})
-
-		local animSpeedSlider = EmoteSec:AddSlider({
-			Title = L("Скорость анимации", "Animation Speed"),
-			Min = 0,
-			Max = 20,
-			Step = 1,
-			Default = math.clamp(tonumber(Settings.AnimationSpeed) or 1, 0, 20),
-			Callback = function(v)
-				Settings.AnimationSpeed = v
-				syncAnimSpeedHook()
-				local _, _, _, animator = getCharAnimRefs()
-				if activeEmoteTrack and not activePoseName then
-					pcall(function() activeEmoteTrack:AdjustSpeed(v) end)
-				else
-					adjustPlayingSpeed(animator, v)
-				end
-				updateInfo()
-				Hub:SaveConfig()
-			end,
-		})
-
-		EmoteSec:AddInput({
-			Title = L("Ввести скорость анимации", "Set Animation Speed"),
-			Placeholder = L("Число (например 1.5)", "Number (e.g. 1.5)"),
-			ClearOnFocus = false,
-			Callback = function(val)
-				local n = tonumber(val)
-				if not n then return end
-				Settings.AnimationSpeed = n
-				syncAnimSpeedHook()
-				if animSpeedSlider then
-					animSpeedSlider:SetValue(math.clamp(n, 0, 20), true)
-				end
-				local _, _, _, animator = getCharAnimRefs()
-				if activeEmoteTrack and not activePoseName then
-					pcall(function() activeEmoteTrack:AdjustSpeed(n) end)
-				else
-					adjustPlayingSpeed(animator, n)
-				end
-				updateInfo()
-				Hub:SaveConfig()
 			end,
 		})
 
@@ -6523,7 +6122,7 @@ do
 					if not pack then return end
 					local id = pack[ps.field]
 					applySlot(ps.slot, id)
-					refreshAnimate(Settings.AnimationSpeed)
+					refreshAnimate()
 					Settings.CustomAnim[ps.key] = toNumericId(id)
 					Settings.CustomAnim.Name = packName
 					Settings.SelectedAnimation = "Custom"
@@ -10904,17 +10503,6 @@ MenuSec:AddToggle({
 	Callback = function(v)
 		Settings.FloatingStats = v == true
 		Hub:SyncFloatingStats()
-		Hub:SaveConfig()
-	end,
-})
-
-showHotkeysSetToggle = MenuSec:AddToggle({
-	Title = L("Показывать плавающие хоткеи", "Show Floating Hotkeys"),
-	Default = Settings.HideHotkeys ~= true,
-	Callback = function(v)
-		Settings.HideHotkeys = not (v == true)
-		ui:SetHideHotkeys(Settings.HideHotkeys)
-		if showHotkeysFavToggle then showHotkeysFavToggle:SetValue(v == true, true) end
 		Hub:SaveConfig()
 	end,
 })

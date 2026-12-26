@@ -2598,7 +2598,9 @@ function MusagetUI.new(opts)
 							end)
 							meta.trigger()
 						elseif kind == "Dropdown" or kind == "List" then
-							local optsList = (kind == "List") and (meta.cfg and meta.cfg.Items) or (meta.cfg and meta.cfg.Options)
+							local optsList = (meta.cfg and type(meta.cfg.GetOptions) == "function")
+								and meta.cfg.GetOptions()
+								or ((kind == "List") and (meta.cfg and meta.cfg.Items) or (meta.cfg and meta.cfg.Options))
 							self:_openDropdownPicker({
 								Title = meta.title,
 								Options = optsList or {},
@@ -2982,7 +2984,9 @@ function MusagetUI.new(opts)
 					if meta.kind == "Toggle" and meta.toggle then meta.toggle()
 					elseif meta.kind == "Button" and meta.trigger then meta.trigger()
 					elseif (meta.kind == "Dropdown" or meta.kind == "List") then
-						local optsList = (meta.kind == "List") and (meta.cfg and meta.cfg.Items) or (meta.cfg and meta.cfg.Options)
+						local optsList = (meta.cfg and type(meta.cfg.GetOptions) == "function")
+							and meta.cfg.GetOptions()
+							or ((meta.kind == "List") and (meta.cfg and meta.cfg.Items) or (meta.cfg and meta.cfg.Options))
 						lib:_openDropdownPicker({
 							Title = meta.title,
 							Options = optsList or {},
@@ -4466,6 +4470,13 @@ function MusagetUI.new(opts)
 						end
 
 						row.MouseButton1Click:Connect(function()
+							if type(ecfg.GetOptions) == "function" then
+								local okOpt, fresh = pcall(ecfg.GetOptions)
+								if okOpt and type(fresh) == "table" then
+									options = fresh
+									vLbl.Text = fmt()
+								end
+							end
 							lib:_openDropdownPicker({
 								Title = eTitle, Options = options, Multi = multi, Selected = val,
 								Searchable = ecfg.Searchable, SearchPlaceholder = ecfg.SearchPlaceholder,
